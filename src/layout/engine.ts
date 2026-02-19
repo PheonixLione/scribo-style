@@ -5,18 +5,32 @@ import {
   CONTENT_WIDTH, BODY_FONT_SIZE, LINE_HEIGHT_FACTOR, BODY_LINE_HEIGHT,
   FONT_MAP, HEADING_SIZES, HEADING_SPACE_BEFORE, HEADING_SPACE_AFTER,
 } from '../docx/types';
+import { loadHandwritingFonts, isFontAvailable } from '../lib/fontLoader';
 
+// Shared off-screen measurement canvas
 const measureCanvas = document.createElement('canvas');
-measureCanvas.width = 1;
-measureCanvas.height = 1;
+measureCanvas.width = 4;
+measureCanvas.height = 4;
 const measureCtx = measureCanvas.getContext('2d')!;
 
-function measureWord(text: string, fontSize: number, fontFamily: string, bold: boolean, italic: boolean): number {
+function measureWord(
+  text: string,
+  fontSize: number,
+  fontFamily: string,
+  bold: boolean,
+  italic: boolean
+): number {
   measureCtx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSize}px "${fontFamily}"`;
   return measureCtx.measureText(text).width;
 }
 
-function wrapToLines(runs: InlineRun[], maxWidth: number, fontSize: number, fontFamily: string, forceBold: boolean): LayoutWord[][] {
+function wrapToLines(
+  runs: InlineRun[],
+  maxWidth: number,
+  fontSize: number,
+  fontFamily: string,
+  forceBold: boolean
+): LayoutWord[][] {
   const allWords: LayoutWord[] = [];
 
   for (const run of runs) {
@@ -24,8 +38,7 @@ function wrapToLines(runs: InlineRun[], maxWidth: number, fontSize: number, font
     const segments = run.text.split(/\n/);
     for (let s = 0; s < segments.length; s++) {
       if (s > 0) allWords.push({ text: '\n', bold: false, italic: false });
-      const words = segments[s].split(/\s+/).filter(Boolean);
-      for (const w of words) {
+      for (const w of segments[s].split(/\s+/).filter(Boolean)) {
         allWords.push({ text: w, bold: run.bold || forceBold, italic: run.italic });
       }
     }
@@ -65,20 +78,30 @@ function wrapToLines(runs: InlineRun[], maxWidth: number, fontSize: number, font
   return lines;
 }
 
-export async function layoutPages(blocks: DocBlock[], handwritingStyle: number): Promise<LayoutPage[]> {
-  const fontFamily = FONT_MAP[handwritingStyle] || 'Caveat';
+export interface LayoutResult {
+  pages: LayoutPage[];
+  fontWarnings: string[];
+}
 
-  await document.fonts.ready;
-  try {
-    await Promise.allSettled([
-      document.fonts.load(`${BODY_FONT_SIZE}px "${fontFamily}"`),
-      document.fonts.load(`bold ${BODY_FONT_SIZE}px "${fontFamily}"`),
-      document.fonts.load(`italic ${BODY_FONT_SIZE}px "${fontFamily}"`),
-      document.fonts.load(`84px "${fontFamily}"`),
-      document.fonts.load(`bold 84px "${fontFamily}"`),
-    ]);
-  } catch (e) {
-    console.warn('Font loading issue:', e);
+export async function layoutPages(
+  blocks: DocBlock[],
+  handwritingStyle: number
+): Promise<LayoutResult> {
+  const requestedFamily = FONT_MAP[handwritingStyle] || 'Caveat';
+  const fontWarnings: string[] = [];
+
+  // Load fonts with graceful fallback
+  const failedFonts = await loadHandwritingFonts(handwritingStyle);
+  let fontFamily = requestedFamily;
+
+  if (failedFonts.has(requestedFamily) || !isFontAvailable(requestedFamily)) {
+    fontFamily = 'Caveat'; // first fallback
+    if (!isFontAvailable('Caveat')) {
+      fontFamily = 'cursive'; // system fallback
+    }
+    fontWarnings.push(
+      `Font "${requestedFamily}" could not be loaded. Using "${fontFamily}" as fallback.`
+    );
   }
 
   const pages: LayoutPage[] = [];
@@ -93,9 +116,7 @@ export async function layoutPages(blocks: DocBlock[], handwritingStyle: number):
   }
 
   function ensureSpace(height: number) {
-    if (cursorY + height > pageBottom && items.length > 0) {
-      newPage();
-    }
+    if (cursorY + height > pageBottom && items.length > 0) newPage();
   }
 
   for (const block of blocks) {
@@ -116,7 +137,13 @@ export async function layoutPages(blocks: DocBlock[], handwritingStyle: number):
       const lines = wrapToLines(block.runs, CONTENT_WIDTH, fontSize, fontFamily, true);
       for (const line of lines) {
         ensureSpace(lineHeight);
-        items.push({ type: 'text-line', x: MARGIN_LEFT, y: cursorY + fontSize, words: line, fontSize });
+        items.push({
+          type: 'text-line',
+          x: MARGIN_LEFT,
+          y: cursorY + fontSize,
+          words: line,
+          fontSize,
+        } as TextLineItem);
         cursorY += lineHeight;
       }
       cursorY += HEADING_SPACE_AFTER[level] || 20;
@@ -127,7 +154,13 @@ export async function layoutPages(blocks: DocBlock[], handwritingStyle: number):
       const lines = wrapToLines(block.runs, CONTENT_WIDTH, BODY_FONT_SIZE, fontFamily, false);
       for (const line of lines) {
         ensureSpace(BODY_LINE_HEIGHT);
-        items.push({ type: 'text-line', x: MARGIN_LEFT, y: cursorY + BODY_FONT_SIZE, words: line, fontSize: BODY_FONT_SIZE });
+        items.push({
+          type: 'text-line',
+          x: MARGIN_LEFT,
+          y: cursorY + BODY_FONT_SIZE,
+          words: line,
+          fontSize: BODY_FONT_SIZE,
+        } as TextLineItem);
         cursorY += BODY_LINE_HEIGHT;
       }
       cursorY += 25;
@@ -151,7 +184,7 @@ export async function layoutPages(blocks: DocBlock[], handwritingStyle: number):
           fontSize: BODY_FONT_SIZE,
           prefix: i === 0 ? prefix : undefined,
           prefixX: MARGIN_LEFT + indent,
-        });
+        } as TextLineItem);
         cursorY += BODY_LINE_HEIGHT;
       }
       cursorY += 10;
@@ -175,10 +208,17 @@ export async function layoutPages(blocks: DocBlock[], handwritingStyle: number):
 
   if (items.length > 0) pages.push({ items });
   if (pages.length === 0) pages.push({ items: [] });
-  return pages;
+
+  return { pages, fontWarnings };
 }
 
-function layoutTable(tableData: any, startX: number, startY: number, maxWidth: number, fontFamily: string): TableLayoutItem {
+function layoutTable(
+  tableData: any,
+  startX: number,
+  startY: number,
+  maxWidth: number,
+  fontFamily: string
+): TableLayoutItem {
   const numCols = Math.max(...tableData.rows.map((r: any) => r.cells.length), 1);
   const colWidth = maxWidth / numCols;
   const cellPadding = 20;
@@ -196,7 +236,13 @@ function layoutTable(tableData: any, startX: number, startY: number, maxWidth: n
       const cell = row.cells[c];
       const cellX = startX + c * colWidth;
       const contentWidth = colWidth - cellPadding * 2;
-      const lines = wrapToLines(cell.runs, Math.max(contentWidth, 50), fontSize, fontFamily, false);
+      const lines = wrapToLines(
+        cell.runs,
+        Math.max(contentWidth, 50),
+        fontSize,
+        fontFamily,
+        false
+      );
       const h = Math.max(lines.length, 1) * lineHeight + cellPadding * 2;
       maxH = Math.max(maxH, h);
       cells.push({ x: cellX, y, width: colWidth, height: 0, lines });
@@ -208,8 +254,12 @@ function layoutTable(tableData: any, startX: number, startY: number, maxWidth: n
   }
 
   return {
-    type: 'table', x: startX, y: startY, rows,
+    type: 'table',
+    x: startX,
+    y: startY,
+    rows,
     colWidths: Array(numCols).fill(colWidth),
-    totalHeight: y - startY, totalWidth: maxWidth,
+    totalHeight: y - startY,
+    totalWidth: maxWidth,
   };
 }
