@@ -86,33 +86,44 @@ export interface LayoutPage {
   items: PageItem[];
 }
 
+// ── Page dimensions ────────────────────────────────────────────────────────────
 export const PAGE_WIDTH = 2480;
 export const PAGE_HEIGHT = 3508;
-export const MARGIN_LEFT = 360;
-export const MARGIN_RIGHT = 240;
+export const MARGIN_LEFT = 360;  // 1.2 in @ 300 dpi
+export const MARGIN_RIGHT = 240; // 0.8 in
 export const MARGIN_TOP = 240;
 export const MARGIN_BOTTOM = 240;
-export const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT;
-export const BODY_FONT_SIZE = 62;
+export const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT; // 1880
+export const BODY_FONT_SIZE = 62; // ≈15 pt @ 300 dpi
 export const LINE_HEIGHT_FACTOR = 1.35;
-export const BODY_LINE_HEIGHT = Math.round(BODY_FONT_SIZE * LINE_HEIGHT_FACTOR);
+export const BODY_LINE_HEIGHT = Math.round(BODY_FONT_SIZE * LINE_HEIGHT_FACTOR); // 84
 
+// ── Heading geometry ───────────────────────────────────────────────────────────
+export const HEADING_SIZES: Record<number, number> = { 1: 84, 2: 74, 3: 68 };
+export const HEADING_SPACE_BEFORE: Record<number, number> = { 1: 80, 2: 60, 3: 45 };
+export const HEADING_SPACE_AFTER: Record<number, number> = { 1: 40, 2: 30, 3: 22 };
+
+// ── Font maps – must match the Google Fonts loaded in index.html ────────────────
 export const FONT_MAP: Record<number, string> = {
   1: 'Caveat',
   2: 'Patrick Hand',
-  3: 'Indie Flower',
-  4: 'Kalam',
-  5: 'Architects Daughter',
+  3: 'Kalam',
+  4: 'Gloria Hallelujah',
+  5: 'Indie Flower',
 };
 
 export const FONT_LABELS: Record<number, string> = {
   1: 'Casual Flow',
   2: 'Neat Print',
-  3: 'Playful',
-  4: 'Natural',
-  5: 'Technical',
+  3: 'Natural',
+  4: 'Expressive',
+  5: 'Playful',
 };
 
-export const HEADING_SIZES: Record<number, number> = { 1: 84, 2: 74, 3: 68 };
-export const HEADING_SPACE_BEFORE: Record<number, number> = { 1: 80, 2: 60, 3: 45 };
-export const HEADING_SPACE_AFTER: Record<number, number> = { 1: 40, 2: 30, 3: 22 };
+export const FONT_PREVIEW: Record<number, string> = {
+  1: 'The quick brown fox',
+  2: 'The quick brown fox',
+  3: 'The quick brown fox',
+  4: 'The quick brown fox',
+  5: 'The quick brown fox',
+};
