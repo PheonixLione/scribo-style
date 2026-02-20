@@ -12,6 +12,7 @@ import FileUpload from '../ui/FileUpload';
 import SettingsPanel from '../ui/SettingsPanel';
 import PreviewPanel from '../ui/PreviewPanel';
 
+
 export default function Index() {
   const [file, setFile] = useState<File | null>(null);
   const [parseResult, setParseResult] = useState<ParseResult | null>(null);
@@ -123,15 +124,6 @@ export default function Index() {
         </div>
       </header>
 
-      {/* ── Disclaimer ─────────────────────────────────────────────────────── */}
-      <div className="bg-amber-50 border-b border-amber-200">
-        <div className="max-w-4xl mx-auto px-4 py-2.5 flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-          <p className="text-xs text-amber-800">
-            For personal study notes only. Do not submit as handwritten work.
-          </p>
-        </div>
-      </div>
 
       <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
         {/* ── 1. Upload ──────────────────────────────────────────────────────── */}
@@ -159,10 +151,10 @@ export default function Index() {
             {allWarnings.map((w, i) => (
               <div
                 key={i}
-                className="flex items-start gap-2 text-sm bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"
+                className="flex items-start gap-2 text-sm bg-secondary border border-border rounded-lg px-3 py-2"
               >
-                <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
-                <span className="text-amber-800">{w}</span>
+                <AlertTriangle className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                <span className="text-foreground">{w}</span>
               </div>
             ))}
           </section>
@@ -252,7 +244,7 @@ export default function Index() {
       {/* ── Footer ───────────────────────────────────────────────────────── */}
       <footer className="border-t border-border mt-16 py-6">
         <p className="text-center text-xs text-muted-foreground">
-          NoteScribe — For personal study use only. Every page is watermarked "Generated Study Notes".
+          NoteScribe — Handwritten Study Notes Generator
         </p>
       </footer>
     </div>

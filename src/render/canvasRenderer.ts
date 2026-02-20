@@ -14,6 +14,23 @@ function createSeededRandom(seed: number) {
   };
 }
 
+/**
+ * Draw the page background.
+ * If the user supplied a custom notebook image, stretch it to fill the canvas.
+ * Otherwise fall back to the procedural background.
+ */
+function drawPageBackground(
+  ctx: CanvasRenderingContext2D,
+  settings: RenderSettings
+) {
+  if (settings.paperStyle === 'custom' && settings.notebookImage) {
+    // Stretch the user's notebook photo to A4 dimensions
+    ctx.drawImage(settings.notebookImage, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+  } else {
+    drawBackground(ctx, settings.paperStyle === 'blank' ? 'blank' : 'ruled', PAGE_WIDTH, PAGE_HEIGHT);
+  }
+}
+
 export function renderPage(page: LayoutPage, settings: RenderSettings, pageIndex: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = PAGE_WIDTH;
@@ -21,19 +38,19 @@ export function renderPage(page: LayoutPage, settings: RenderSettings, pageIndex
   const ctx = canvas.getContext('2d')!;
   const fontFamily = FONT_MAP[settings.handwritingStyle] || 'Caveat';
 
-  drawBackground(ctx, settings.paperStyle, PAGE_WIDTH, PAGE_HEIGHT);
+  drawPageBackground(ctx, settings);
 
   const random = createSeededRandom(pageIndex * 7919 + 42);
 
   for (const item of page.items) {
     if (item.type === 'text-line') {
-      renderTextLine(ctx, item, fontFamily, settings.messiness, random);
+      renderTextLine(ctx, item, fontFamily, settings.messiness, random, settings);
     } else if (item.type === 'table') {
-      renderTable(ctx, item, fontFamily, settings.messiness, random);
+      renderTable(ctx, item, fontFamily, settings.messiness, random, settings);
     }
   }
 
-  drawWatermark(ctx);
+  // No watermark per user request
 
   if (settings.scanLook) {
     applyScanFilter(canvas, ctx, random);
@@ -42,17 +59,55 @@ export function renderPage(page: LayoutPage, settings: RenderSettings, pageIndex
   return canvas;
 }
 
+/**
+ * Clamp a text baseline Y so it stays within the notebook line band.
+ * For custom images we use the detected line spacing; for ruled paper we
+ * use the known 84px spacing starting from 240px.
+ */
+function clampToLineBand(
+  rawY: number,
+  fontSize: number,
+  settings: RenderSettings
+): number {
+  let lineSpacing: number;
+  let firstLineY: number;
+
+  if (settings.paperStyle === 'custom' && settings.notebookImage) {
+    lineSpacing = settings.notebookLineSpacing ?? 84;
+    firstLineY  = settings.notebookFirstLineY  ?? 240;
+  } else if (settings.paperStyle === 'ruled') {
+    lineSpacing = 84;
+    firstLineY  = 240;
+  } else {
+    // Blank page – no constraint
+    return rawY;
+  }
+
+  // Find the nearest line baseline
+  const relY = rawY - firstLineY;
+  const lineIndex = Math.round(relY / lineSpacing);
+  const snappedBaseline = firstLineY + lineIndex * lineSpacing;
+
+  // Allow up to ±20% of line spacing as jitter but no more
+  const maxDrift = lineSpacing * 0.18;
+  const drift = Math.max(-maxDrift, Math.min(maxDrift, rawY - snappedBaseline));
+
+  return snappedBaseline + drift;
+}
+
 function renderTextLine(
   ctx: CanvasRenderingContext2D,
   item: TextLineItem,
   fontFamily: string,
   messiness: number,
-  random: () => number
+  random: () => number,
+  settings: RenderSettings
 ) {
-  const baselineDrift = (random() - 0.5) * 8 * messiness;
+  const baselineDrift = (random() - 0.5) * 4 * messiness; // reduced from 8 → 4
   const sizeVariance = (random() - 0.5) * 2 * messiness;
   const fontSize = item.fontSize + sizeVariance;
-  const y = item.y + baselineDrift;
+  const rawY = item.y + baselineDrift;
+  const y = clampToLineBand(rawY, fontSize, settings);
 
   ctx.fillStyle = '#1a1a2e';
 
@@ -73,7 +128,8 @@ function renderTextLine(
     if (!word.text || word.text.trim() === '') continue;
 
     const xJitter = (random() - 0.5) * 5 * messiness;
-    const rotation = (random() - 0.5) * 0.035 * messiness;
+    // Keep rotation very subtle so text stays on the line
+    const rotation = (random() - 0.5) * 0.02 * messiness;
     const wordSizeVar = (random() - 0.5) * 0.8 * messiness;
     const wFontSize = fontSize + wordSizeVar;
 
@@ -94,7 +150,8 @@ function renderTable(
   item: TableLayoutItem,
   fontFamily: string,
   messiness: number,
-  random: () => number
+  random: () => number,
+  settings: RenderSettings
 ) {
   const fontSize = Math.round(BODY_FONT_SIZE * 0.8);
   const lineHeight = Math.round(fontSize * LINE_HEIGHT_FACTOR);
@@ -119,8 +176,8 @@ function renderTable(
         for (const word of line) {
           if (!word.text.trim()) continue;
           const jX = (random() - 0.5) * 3 * messiness;
-          const jY = (random() - 0.5) * 3 * messiness;
-          const rot = (random() - 0.5) * 0.02 * messiness;
+          const jY = (random() - 0.5) * 2 * messiness; // reduced vertical jitter in tables
+          const rot = (random() - 0.5) * 0.015 * messiness;
           ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${fontSize}px "${fontFamily}"`;
           ctx.save();
           ctx.translate(textX + jX, textY + jY);
@@ -133,14 +190,4 @@ function renderTable(
       }
     }
   }
-}
-
-function drawWatermark(ctx: CanvasRenderingContext2D) {
-  ctx.save();
-  ctx.font = '36px Arial, sans-serif';
-  ctx.fillStyle = 'rgba(140, 140, 140, 0.45)';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'bottom';
-  ctx.fillText('Generated Study Notes', PAGE_WIDTH - 60, PAGE_HEIGHT - 50);
-  ctx.restore();
 }
