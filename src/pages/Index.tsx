@@ -5,7 +5,7 @@ import { RenderSettings } from '../docx/types';
 import { parseDocx, getPlainText } from '../docx/parser';
 import type { ParseResult } from '../docx/types';
 import { layoutPages } from '../layout/engine';
-import { renderPage } from '../render/canvasRenderer';
+import { renderPageAsync, getTemplateImage } from '../render/canvasRenderer';
 import { exportPDF } from '../export/pdfExport';
 import { exportPNGZip } from '../export/pngExport';
 import FileUpload from '../ui/FileUpload';
@@ -18,10 +18,11 @@ export default function Index() {
   const [parseResult, setParseResult] = useState<ParseResult | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [settings, setSettings] = useState<RenderSettings>({
-    paperStyle: 'ruled',
-    handwritingStyle: 1,
-    messiness: 0.3,
-    scanLook: true,
+    paperStyle: 'template',
+    handwritingStyle: 2,
+    messiness: 0.1,
+    scanLook: false,
+    showGridOverlay: false,
   });
   const [pages, setPages] = useState<HTMLCanvasElement[]>([]);
   const [progress, setProgress] = useState<{
@@ -68,12 +69,18 @@ export default function Index() {
     try {
       await new Promise(r => requestAnimationFrame(r));
 
+      // Pre-load template image if needed
+      if (settings.paperStyle === 'template' && !settings.notebookImage) {
+        setProgress({ stage: 'Loading notebook template…', current: 0, total: 0 });
+        await getTemplateImage();
+      }
+
       setProgress({ stage: 'Laying out pages…', current: 0, total: 0 });
       await new Promise(r => requestAnimationFrame(r));
 
       const { pages: layoutResult, fontWarnings } = await layoutPages(
         parseResult.blocks,
-        settings.handwritingStyle
+        settings
       );
 
       if (fontWarnings.length > 0) setRuntimeWarnings(fontWarnings);
@@ -83,9 +90,8 @@ export default function Index() {
 
       for (let i = 0; i < total; i++) {
         setProgress({ stage: 'Rendering', current: i + 1, total });
-        // Yield to browser every page so UI stays responsive
         await new Promise(r => requestAnimationFrame(r));
-        const canvas = renderPage(layoutResult[i], settings, i);
+        const canvas = await renderPageAsync(layoutResult[i], settings, i);
         rendered.push(canvas);
       }
 
@@ -124,7 +130,6 @@ export default function Index() {
         </div>
       </header>
 
-
       <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
         {/* ── 1. Upload ──────────────────────────────────────────────────────── */}
         <section>
@@ -145,7 +150,7 @@ export default function Index() {
           )}
         </section>
 
-        {/* ── Warnings (parse + runtime) ──────────────────────────────────── */}
+        {/* ── Warnings ─────────────────────────────────────────────────────── */}
         {allWarnings.length > 0 && (
           <section className="space-y-2">
             {allWarnings.map((w, i) => (
