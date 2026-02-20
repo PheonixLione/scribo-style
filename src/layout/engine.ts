@@ -1,9 +1,8 @@
 import {
   DocBlock, InlineRun, LayoutWord, TextLineItem, TableLayoutItem,
   TableLayoutRow, TableLayoutCell, PageItem, LayoutPage,
-  PAGE_HEIGHT, MARGIN_LEFT, MARGIN_TOP, MARGIN_BOTTOM,
-  CONTENT_WIDTH, BODY_FONT_SIZE, LINE_HEIGHT_FACTOR, BODY_LINE_HEIGHT,
-  FONT_MAP, HEADING_SIZES, HEADING_SPACE_BEFORE, HEADING_SPACE_AFTER,
+  PAGE_HEIGHT, BODY_FONT_SIZE, HEADING_SIZES,
+  FONT_MAP, NotebookGrid, RenderSettings, buildNotebookGrid,
 } from '../docx/types';
 import { loadHandwritingFonts, isFontAvailable } from '../lib/fontLoader';
 
@@ -85,156 +84,195 @@ export interface LayoutResult {
 
 export async function layoutPages(
   blocks: DocBlock[],
-  handwritingStyle: number
+  settings: RenderSettings
 ): Promise<LayoutResult> {
-  const requestedFamily = FONT_MAP[handwritingStyle] || 'Caveat';
+  const requestedFamily = FONT_MAP[settings.handwritingStyle] || 'Caveat';
   const fontWarnings: string[] = [];
 
   // Load fonts with graceful fallback
-  const failedFonts = await loadHandwritingFonts(handwritingStyle);
+  const failedFonts = await loadHandwritingFonts(settings.handwritingStyle);
   let fontFamily = requestedFamily;
 
   if (failedFonts.has(requestedFamily) || !isFontAvailable(requestedFamily)) {
-    fontFamily = 'Caveat'; // first fallback
-    if (!isFontAvailable('Caveat')) {
-      fontFamily = 'cursive'; // system fallback
-    }
+    fontFamily = 'Caveat';
+    if (!isFontAvailable('Caveat')) fontFamily = 'cursive';
     fontWarnings.push(
       `Font "${requestedFamily}" could not be loaded. Using "${fontFamily}" as fallback.`
     );
   }
 
+  // Build the notebook grid for this page template
+  const grid = buildNotebookGrid(settings);
+  const contentWidth = grid.textEndX - grid.textStartX;
+
   const pages: LayoutPage[] = [];
   let items: PageItem[] = [];
-  let cursorY = MARGIN_TOP;
-  const pageBottom = PAGE_HEIGHT - MARGIN_BOTTOM;
+
+  // Current row index (0-based) within the notebook grid
+  let rowIndex = 0;
+
+  function currentGrid() { return grid; }
 
   function newPage() {
-    pages.push({ items });
+    pages.push({ items, grid });
     items = [];
-    cursorY = MARGIN_TOP;
+    rowIndex = 0;
   }
 
-  function ensureSpace(height: number) {
-    if (cursorY + height > pageBottom && items.length > 0) newPage();
+  /** Advance rowIndex by `n` rows. If we exceed available rows, start new page. */
+  function advanceRows(n: number) {
+    rowIndex += n;
+    if (rowIndex >= grid.rowCount && items.length > 0) newPage();
+  }
+
+  /** Ensure there are at least `n` rows remaining on the current page. */
+  function ensureRows(n: number) {
+    if (rowIndex + n > grid.rowCount && items.length > 0) newPage();
   }
 
   for (const block of blocks) {
+    // ── Explicit page break ─────────────────────────────────────────────────
     if (block.type === 'page-break') { newPage(); continue; }
 
+    // ── Empty line = skip one notebook row ─────────────────────────────────
     if (block.type === 'empty-line') {
-      cursorY += BODY_LINE_HEIGHT * 0.5;
-      if (cursorY > pageBottom) newPage();
+      advanceRows(1);
       continue;
     }
 
+    // ── Heading ─────────────────────────────────────────────────────────────
     if (block.type === 'heading') {
       const level = block.level || 1;
       const fontSize = HEADING_SIZES[level] || BODY_FONT_SIZE;
-      const lineHeight = Math.round(fontSize * LINE_HEIGHT_FACTOR);
-      cursorY += HEADING_SPACE_BEFORE[level] || 40;
-      ensureSpace(lineHeight);
-      const lines = wrapToLines(block.runs, CONTENT_WIDTH, fontSize, fontFamily, true);
+
+      // How many notebook rows does this font size need?
+      // Heading rows: H1=2 rows, H2=1 row, H3=1 row (font is larger, uses up more space)
+      const rowsPerLine = level === 1 ? 2 : 1;
+
+      // Space before heading = skip 1 row (paragraph gap)
+      advanceRows(1);
+
+      const lines = wrapToLines(block.runs, contentWidth, fontSize, fontFamily, true);
       for (const line of lines) {
-        ensureSpace(lineHeight);
+        ensureRows(rowsPerLine);
+        const baselineY = grid.rowBaseline(rowIndex + (rowsPerLine === 2 ? 1 : 0));
         items.push({
           type: 'text-line',
-          x: MARGIN_LEFT,
-          y: cursorY + fontSize,
+          x: grid.textStartX,
+          y: baselineY,
           words: line,
           fontSize,
+          rowIndex,
         } as TextLineItem);
-        cursorY += lineHeight;
+        advanceRows(rowsPerLine);
       }
-      cursorY += HEADING_SPACE_AFTER[level] || 20;
+      // Space after heading = skip 1 row
+      advanceRows(1);
       continue;
     }
 
+    // ── Paragraph ───────────────────────────────────────────────────────────
     if (block.type === 'paragraph') {
-      const lines = wrapToLines(block.runs, CONTENT_WIDTH, BODY_FONT_SIZE, fontFamily, false);
+      const lines = wrapToLines(block.runs, contentWidth, BODY_FONT_SIZE, fontFamily, false);
       for (const line of lines) {
-        ensureSpace(BODY_LINE_HEIGHT);
+        ensureRows(1);
         items.push({
           type: 'text-line',
-          x: MARGIN_LEFT,
-          y: cursorY + BODY_FONT_SIZE,
+          x: grid.textStartX,
+          y: grid.rowBaseline(rowIndex),
           words: line,
           fontSize: BODY_FONT_SIZE,
+          rowIndex,
         } as TextLineItem);
-        cursorY += BODY_LINE_HEIGHT;
+        advanceRows(1);
       }
-      cursorY += 25;
+      // Paragraph gap: skip 1 row
+      advanceRows(1);
       continue;
     }
 
+    // ── List item ───────────────────────────────────────────────────────────
     if (block.type === 'list-item') {
       const level = block.level || 0;
-      const indent = level * 80;
-      const bulletSpace = 80;
-      const availWidth = CONTENT_WIDTH - indent - bulletSpace;
+      const indent = level * 100;
+      const bulletColWidth = 80;
+      const availWidth = contentWidth - indent - bulletColWidth;
       const prefix = block.listType === 'numbered' ? `${block.listIndex}. ` : '• ';
-      const lines = wrapToLines(block.runs, availWidth, BODY_FONT_SIZE, fontFamily, false);
+      const lines = wrapToLines(block.runs, Math.max(availWidth, 100), BODY_FONT_SIZE, fontFamily, false);
+
       for (let i = 0; i < lines.length; i++) {
-        ensureSpace(BODY_LINE_HEIGHT);
+        ensureRows(1);
         items.push({
           type: 'text-line',
-          x: MARGIN_LEFT + indent + bulletSpace,
-          y: cursorY + BODY_FONT_SIZE,
+          x: grid.textStartX + indent + bulletColWidth,
+          y: grid.rowBaseline(rowIndex),
           words: lines[i],
           fontSize: BODY_FONT_SIZE,
+          rowIndex,
           prefix: i === 0 ? prefix : undefined,
-          prefixX: MARGIN_LEFT + indent,
+          prefixX: grid.textStartX + indent,
         } as TextLineItem);
-        cursorY += BODY_LINE_HEIGHT;
+        advanceRows(1);
       }
-      cursorY += 10;
+      // Small gap after list item (half row — stay on next row anyway)
       continue;
     }
 
+    // ── Table ───────────────────────────────────────────────────────────────
     if (block.type === 'table' && block.tableData) {
-      const tbl = layoutTable(block.tableData, MARGIN_LEFT, cursorY, CONTENT_WIDTH, fontFamily);
-      if (cursorY + tbl.totalHeight > pageBottom && items.length > 0) {
+      const tbl = layoutTable(block.tableData, grid, rowIndex, contentWidth, fontFamily);
+
+      // Check if whole table fits; if not, start new page
+      if (rowIndex + tbl.rowsUsed > grid.rowCount && items.length > 0) {
         newPage();
-        const t2 = layoutTable(block.tableData, MARGIN_LEFT, cursorY, CONTENT_WIDTH, fontFamily);
-        items.push(t2);
-        cursorY += t2.totalHeight + 20;
+        const t2 = layoutTable(block.tableData, grid, rowIndex, contentWidth, fontFamily);
+        items.push(t2.item);
+        rowIndex = t2.rowsUsed;
       } else {
-        items.push(tbl);
-        cursorY += tbl.totalHeight + 20;
+        items.push(tbl.item);
+        rowIndex = tbl.rowsUsed;
       }
+      // Gap after table
+      advanceRows(1);
       continue;
     }
   }
 
-  if (items.length > 0) pages.push({ items });
-  if (pages.length === 0) pages.push({ items: [] });
+  if (items.length > 0) pages.push({ items, grid });
+  if (pages.length === 0) pages.push({ items: [], grid });
 
   return { pages, fontWarnings };
 }
 
+interface TableResult {
+  item: TableLayoutItem;
+  rowsUsed: number;
+}
+
 function layoutTable(
   tableData: any,
-  startX: number,
-  startY: number,
+  grid: NotebookGrid,
+  startRowIndex: number,
   maxWidth: number,
   fontFamily: string
-): TableLayoutItem {
+): TableResult {
   const numCols = Math.max(...tableData.rows.map((r: any) => r.cells.length), 1);
   const colWidth = maxWidth / numCols;
-  const cellPadding = 20;
-  const fontSize = Math.round(BODY_FONT_SIZE * 0.8);
-  const lineHeight = Math.round(fontSize * LINE_HEIGHT_FACTOR);
+  const cellPadding = 18;
+  const fontSize = Math.round(BODY_FONT_SIZE * 0.85);
 
+  // Each table row height snaps to notebook rows
+  // Minimum 1 notebook row per table row; more if text wraps
   const rows: TableLayoutRow[] = [];
-  let y = startY;
+  let currentRowIndex = startRowIndex;
 
   for (const row of tableData.rows) {
-    let maxH = lineHeight + cellPadding * 2;
     const cells: TableLayoutCell[] = [];
+    let maxTextRows = 1; // minimum 1 notebook row
 
+    // First pass: measure how many text lines each cell needs
     for (let c = 0; c < row.cells.length; c++) {
       const cell = row.cells[c];
-      const cellX = startX + c * colWidth;
       const contentWidth = colWidth - cellPadding * 2;
       const lines = wrapToLines(
         cell.runs,
@@ -243,23 +281,50 @@ function layoutTable(
         fontFamily,
         false
       );
-      const h = Math.max(lines.length, 1) * lineHeight + cellPadding * 2;
-      maxH = Math.max(maxH, h);
-      cells.push({ x: cellX, y, width: colWidth, height: 0, lines });
+      maxTextRows = Math.max(maxTextRows, lines.length);
     }
 
-    for (const cell of cells) cell.height = maxH;
-    rows.push({ cells, y, height: maxH });
-    y += maxH;
+    // Snap row height to notebook rows
+    // Each text line needs 1 notebook row + cellPadding on top and bottom
+    const notebookRowsNeeded = maxTextRows + 1; // +1 for padding headroom
+    const rowTopY    = grid.rowBaseline(currentRowIndex) - Math.round(grid.lineSpacing * 0.5);
+    const rowBottomY = grid.rowBaseline(currentRowIndex + notebookRowsNeeded - 1) + Math.round(grid.lineSpacing * 0.45);
+    const rowHeight  = rowBottomY - rowTopY;
+    const rowY       = rowTopY;
+
+    // Second pass: build cells
+    for (let c = 0; c < row.cells.length; c++) {
+      const cell = row.cells[c];
+      const cellX = grid.textStartX + c * colWidth;
+      const contentWidth = colWidth - cellPadding * 2;
+      const lines = wrapToLines(
+        cell.runs,
+        Math.max(contentWidth, 50),
+        fontSize,
+        fontFamily,
+        false
+      );
+      cells.push({ x: cellX, y: rowY, width: colWidth, height: rowHeight, lines });
+    }
+
+    rows.push({ cells, y: rowY, height: rowHeight });
+    currentRowIndex += notebookRowsNeeded;
   }
 
+  const totalHeight = rows.length > 0
+    ? (rows[rows.length - 1].y + rows[rows.length - 1].height) - rows[0].y
+    : 0;
+
   return {
-    type: 'table',
-    x: startX,
-    y: startY,
-    rows,
-    colWidths: Array(numCols).fill(colWidth),
-    totalHeight: y - startY,
-    totalWidth: maxWidth,
+    item: {
+      type: 'table',
+      x: grid.textStartX,
+      y: rows[0]?.y ?? grid.rowBaseline(startRowIndex),
+      rows,
+      colWidths: Array(numCols).fill(colWidth),
+      totalHeight,
+      totalWidth: maxWidth,
+    },
+    rowsUsed: currentRowIndex,
   };
 }
