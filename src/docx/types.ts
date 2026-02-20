@@ -34,10 +34,16 @@ export interface ParseResult {
 }
 
 export interface RenderSettings {
-  paperStyle: 'blank' | 'ruled';
+  paperStyle: 'blank' | 'ruled' | 'custom';
   handwritingStyle: number;
   messiness: number;
   scanLook: boolean;
+  /** Custom notebook image uploaded by the user, stretched to A4 */
+  notebookImage?: HTMLImageElement | null;
+  /** Detected (or user-confirmed) line spacing in canvas px for the custom image */
+  notebookLineSpacing?: number;
+  /** Y offset of first ruled line in custom image (canvas px) */
+  notebookFirstLineY?: number;
 }
 
 export interface LayoutWord {
