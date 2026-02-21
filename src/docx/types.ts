@@ -34,12 +34,8 @@ export interface ParseResult {
 }
 
 // ── Notebook Row Grid ───────────────────────────────────────────────────────
-/**
- * A NotebookGrid describes the exact positions of every horizontal ruled line
- * on a page. Text is placed between pairs of adjacent lines.
- *
- * All values are in canvas pixels (A4 @ 300 DPI = 2480 × 3508).
- */
+export const SAFE_ZONE_INSET = 5; // px inset from each ruled line
+
 export interface NotebookGrid {
   /** Y positions of every ruled line (top of line) */
   lineYPositions: number[];
@@ -53,8 +49,14 @@ export interface NotebookGrid {
   textEndX: number;
   /** Total usable notebook rows (lineYPositions.length - 1) */
   rowCount: number;
-  /** Baseline Y for a given row index (0-based) */
+  /** Baseline Y for a given row index (0-based) — computed from font metrics */
   rowBaseline: (rowIndex: number) => number;
+  /** Top of safe zone for row */
+  safeTop: (rowIndex: number) => number;
+  /** Bottom of safe zone for row */
+  safeBottom: (rowIndex: number) => number;
+  /** Usable height inside safe zone */
+  safeHeight: number;
 }
 
 export interface RenderSettings {
@@ -225,27 +227,34 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
     textEndX     = RULED_TEXT_END_X;
   }
 
-  // Build the array of line Y positions
   const lineYPositions: number[] = [];
   for (let y = firstLineY; y < PAGE_HEIGHT - 20; y += lineSpacing) {
     lineYPositions.push(y);
   }
 
   const rowCount = Math.max(lineYPositions.length - 1, 0);
-
-  /**
-   * Baseline Y for row `rowIndex`.
-   * Text baseline sits 65% of the way down the gap (from top line to bottom line).
-   * This places ascenders clear of the top rule and descenders clear of the bottom.
-   */
+  const safeHeight = lineSpacing - SAFE_ZONE_INSET * 2;
   const baselineOffset = settings.baselineOffsetPx ?? 2;
 
-  const rowBaseline = (rowIndex: number): number => {
-    const topLine    = lineYPositions[rowIndex]     ?? firstLineY + rowIndex * lineSpacing;
-    const bottomLine = lineYPositions[rowIndex + 1] ?? topLine + lineSpacing;
-    // 62% of gap — puts baseline so ascenders clear top line, descenders clear bottom line
-    return Math.round(topLine + (bottomLine - topLine) * 0.62) + baselineOffset;
+  const safeTop = (rowIndex: number): number => {
+    const topLine = lineYPositions[rowIndex] ?? firstLineY + rowIndex * lineSpacing;
+    return topLine + SAFE_ZONE_INSET;
   };
 
-  return { lineYPositions, lineSpacing, marginLineX, textStartX, textEndX, rowCount, rowBaseline };
+  const safeBottom = (rowIndex: number): number => {
+    const bottomLine = lineYPositions[rowIndex + 1] ?? (lineYPositions[rowIndex] ?? firstLineY + rowIndex * lineSpacing) + lineSpacing;
+    return bottomLine - SAFE_ZONE_INSET;
+  };
+
+  /**
+   * Baseline Y for row — positioned so ascent fills 65% of safe zone from top.
+   * This is a default; the renderer will recompute using actual font metrics.
+   */
+  const rowBaseline = (rowIndex: number): number => {
+    const st = safeTop(rowIndex);
+    const sb = safeBottom(rowIndex);
+    return Math.round(st + (sb - st) * 0.65) + baselineOffset;
+  };
+
+  return { lineYPositions, lineSpacing, marginLineX, textStartX, textEndX, rowCount, rowBaseline, safeTop, safeBottom, safeHeight };
 }

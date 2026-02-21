@@ -31,6 +31,84 @@ function createSeededRandom(seed: number) {
   };
 }
 
+// ── Font metrics cache ──────────────────────────────────────────────────────
+interface FontMetrics {
+  ascent: number;
+  descent: number;
+  totalHeight: number;
+}
+
+const _metricsCache = new Map<string, FontMetrics>();
+const _metricCanvas = document.createElement('canvas');
+_metricCanvas.width = 200;
+_metricCanvas.height = 200;
+const _metricCtx = _metricCanvas.getContext('2d')!;
+
+/** Measure actual ascent and descent for a given font string using Canvas TextMetrics. */
+function measureFontMetrics(fontString: string): FontMetrics {
+  const cached = _metricsCache.get(fontString);
+  if (cached) return cached;
+
+  _metricCtx.font = fontString;
+  // Use a sample that includes descenders and ascenders
+  const m = _metricCtx.measureText('Aygjpqy|ÁÉÍ');
+  const ascent = m.actualBoundingBoxAscent;
+  const descent = m.actualBoundingBoxDescent;
+  const result: FontMetrics = { ascent, descent, totalHeight: ascent + descent };
+  _metricsCache.set(fontString, result);
+  return result;
+}
+
+/**
+ * Compute the max font size that fits within safeHeight.
+ * Returns { fontSize, ascent, descent }.
+ */
+function fitFontSize(
+  baseFontSize: number,
+  fontFamily: string,
+  bold: boolean,
+  italic: boolean,
+  safeHeight: number
+): { fontSize: number; ascent: number; descent: number } {
+  let fs = baseFontSize;
+  const minFs = Math.max(20, baseFontSize * 0.5);
+
+  for (let i = 0; i < 15; i++) {
+    const fontStr = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fs}px "${fontFamily}"`;
+    const m = measureFontMetrics(fontStr);
+    if (m.totalHeight <= safeHeight) {
+      return { fontSize: fs, ascent: m.ascent, descent: m.descent };
+    }
+    // Reduce by 2px each iteration
+    fs = Math.max(minFs, fs - 2);
+  }
+
+  // Fallback: use minimum size
+  const fontStr = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fs}px "${fontFamily}"`;
+  const m = measureFontMetrics(fontStr);
+  return { fontSize: fs, ascent: m.ascent, descent: m.descent };
+}
+
+// ── Pre-compute fitted sizes per font style ─────────────────────────────────
+const _fittedCache = new Map<string, { fontSize: number; ascent: number; descent: number }>();
+
+function getFittedSize(
+  baseFontSize: number,
+  fontFamily: string,
+  bold: boolean,
+  italic: boolean,
+  safeHeight: number
+): { fontSize: number; ascent: number; descent: number } {
+  const key = `${baseFontSize}|${fontFamily}|${bold}|${italic}|${safeHeight}`;
+  const cached = _fittedCache.get(key);
+  if (cached) return cached;
+  const result = fitFontSize(baseFontSize, fontFamily, bold, italic, safeHeight);
+  _fittedCache.set(key, result);
+  return result;
+}
+
+// ── Drawing helpers ─────────────────────────────────────────────────────────
+
 function drawPageBackground(
   ctx: CanvasRenderingContext2D,
   settings: RenderSettings,
@@ -47,7 +125,8 @@ function drawPageBackground(
 
 function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
   ctx.save();
-  // Ruled lines — semi-transparent blue
+
+  // Ruled lines — blue dashed
   ctx.strokeStyle = 'rgba(0, 120, 255, 0.25)';
   ctx.lineWidth = 2;
   ctx.setLineDash([12, 8]);
@@ -58,7 +137,24 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
     ctx.stroke();
   }
 
-  // Row baselines — semi-transparent green
+  // Safe zone boundaries — faint orange
+  ctx.strokeStyle = 'rgba(255, 160, 0, 0.15)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 6]);
+  for (let r = 0; r < grid.rowCount; r++) {
+    const st = grid.safeTop(r);
+    const sb = grid.safeBottom(r);
+    ctx.beginPath();
+    ctx.moveTo(grid.textStartX, st);
+    ctx.lineTo(grid.textEndX, st);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(grid.textStartX, sb);
+    ctx.lineTo(grid.textEndX, sb);
+    ctx.stroke();
+  }
+
+  // Row baselines — green dashed
   ctx.strokeStyle = 'rgba(0, 200, 80, 0.3)';
   ctx.setLineDash([6, 10]);
   for (let r = 0; r < grid.rowCount; r++) {
@@ -69,7 +165,7 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
     ctx.stroke();
   }
 
-  // Margin line — semi-transparent red
+  // Margin line — red solid
   ctx.strokeStyle = 'rgba(255, 60, 60, 0.4)';
   ctx.setLineDash([]);
   ctx.lineWidth = 3;
@@ -81,9 +177,8 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
   ctx.restore();
 }
 
-/**
- * Render page for EXPORT (no grid overlay, scan filter applied).
- */
+// ── Public render API ────────────────────────────────────────────────────────
+
 export async function renderPageAsync(
   page: LayoutPage,
   settings: RenderSettings,
@@ -93,9 +188,6 @@ export async function renderPageAsync(
   return renderPage(page, settings, pageIndex, templateImg, false);
 }
 
-/**
- * Render page for PREVIEW (grid overlay if enabled, scan filter applied).
- */
 export async function renderPagePreviewAsync(
   page: LayoutPage,
   settings: RenderSettings,
@@ -126,9 +218,9 @@ export function renderPage(
 
   for (const item of page.items) {
     if (item.type === 'text-line') {
-      renderTextLine(ctx, item, fontFamily, neatFactor, random, grid);
+      renderTextLineSafe(ctx, item, fontFamily, neatFactor, random, grid);
     } else if (item.type === 'table') {
-      renderTable(ctx, item, fontFamily, neatFactor, random);
+      renderTable(ctx, item, fontFamily, neatFactor, random, grid);
     }
   }
 
@@ -136,7 +228,6 @@ export function renderPage(
     applyScanFilter(canvas, ctx, random, settings.scanIntensity ?? 'medium');
   }
 
-  // Grid overlay is drawn AFTER scan filter so it's clearly visible, and ONLY for preview
   if (drawOverlay) {
     drawGridOverlay(ctx, grid);
   }
@@ -144,7 +235,9 @@ export function renderPage(
   return canvas;
 }
 
-function renderTextLine(
+// ── Safe text rendering with font metrics ───────────────────────────────────
+
+function renderTextLineSafe(
   ctx: CanvasRenderingContext2D,
   item: TextLineItem,
   fontFamily: string,
@@ -152,32 +245,64 @@ function renderTextLine(
   random: () => number,
   grid: NotebookGrid
 ) {
-  const y = item.y;
-  const fontSize = item.fontSize;
+  const rowIdx = item.rowIndex;
+  const st = grid.safeTop(rowIdx);
+  const sb = grid.safeBottom(rowIdx);
+  const sh = sb - st;
+
+  // Get fitted font size for the dominant style (non-bold, non-italic body)
+  const fitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
+
+  // Compute baseline: position so ascent starts at safeTop
+  // baseline = safeTop + ascent
+  const baselineY = Math.round(st + fitted.ascent);
 
   ctx.fillStyle = '#1a1a2e';
 
+  // Render prefix (bullet/number)
   if (item.prefix && item.prefixX !== undefined) {
-    ctx.font = `${fontSize}px "${fontFamily}"`;
+    const prefixFitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
+    ctx.font = `${prefixFitted.fontSize}px "${fontFamily}"`;
     ctx.save();
-    ctx.translate(item.prefixX, y);
+    ctx.translate(item.prefixX, baselineY);
     ctx.fillText(item.prefix, 0, 0);
     ctx.restore();
   }
 
-  ctx.font = `${fontSize}px "${fontFamily}"`;
+  // Measure space width at fitted size
+  ctx.font = `${fitted.fontSize}px "${fontFamily}"`;
   const spaceWidth = ctx.measureText(' ').width;
   let x = item.x;
 
   for (const word of item.words) {
     if (!word.text || word.text.trim() === '') continue;
 
+    // Get per-word fitted size (bold/italic may differ)
+    const wordFitted = getFittedSize(item.fontSize, fontFamily, word.bold, word.italic, sh);
+    const wordFontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${wordFitted.fontSize}px "${fontFamily}"`;
+
+    // Self-check: verify this word's metrics fit in safe zone
+    const wordMetrics = measureFontMetrics(wordFontStr);
+    let finalFontSize = wordFitted.fontSize;
+    let finalAscent = wordMetrics.ascent;
+
+    // If still overflowing (shouldn't happen but safety net), shrink more
+    if (wordMetrics.totalHeight > sh) {
+      const scale = sh / wordMetrics.totalHeight;
+      finalFontSize = Math.floor(finalFontSize * scale);
+      const recheck = measureFontMetrics(`${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`);
+      finalAscent = recheck.ascent;
+    }
+
+    // Compute per-word baseline using its own ascent
+    const wordBaseline = Math.round(st + finalAscent);
+
     const xJitter = (random() - 0.5) * 0.6 * messiness;
 
-    ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${fontSize}px "${fontFamily}"`;
+    ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`;
 
     ctx.save();
-    ctx.translate(x + xJitter, y);
+    ctx.translate(x + xJitter, wordBaseline);
     ctx.fillText(word.text, 0, 0);
     ctx.restore();
 
@@ -190,9 +315,10 @@ function renderTable(
   item: TableLayoutItem,
   fontFamily: string,
   messiness: number,
-  random: () => number
+  random: () => number,
+  grid: NotebookGrid
 ) {
-  const fontSize = Math.round(BODY_FONT_SIZE * 0.85);
+  const baseFontSize = Math.round(BODY_FONT_SIZE * 0.85);
   const cellPadding = 18;
 
   ctx.strokeStyle = '#3a3a4a';
@@ -209,15 +335,19 @@ function renderTable(
 
   for (const row of item.rows) {
     for (const cell of row.cells) {
-      const lineSpacingInCell = Math.round(fontSize * 1.4);
-      let textY = cell.y + cellPadding + fontSize;
+      // Use safe zone logic inside cells too
+      const cellSafeHeight = Math.max(20, grid.safeHeight);
+      const fitted = getFittedSize(baseFontSize, fontFamily, false, false, cellSafeHeight);
+      const lineSpacingInCell = Math.round(fitted.fontSize * 1.4);
+      let textY = cell.y + cellPadding + fitted.ascent;
 
       for (const line of cell.lines) {
         let textX = cell.x + cellPadding;
         for (const word of line) {
           if (!word.text.trim()) continue;
           const jX = (random() - 0.5) * 0.4 * messiness;
-          ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${fontSize}px "${fontFamily}"`;
+          const wf = getFittedSize(baseFontSize, fontFamily, word.bold, word.italic, cellSafeHeight);
+          ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${wf.fontSize}px "${fontFamily}"`;
           ctx.save();
           ctx.translate(textX + jX, textY);
           ctx.fillText(word.text, 0, 0);
