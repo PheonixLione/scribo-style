@@ -31,13 +31,6 @@ function createSeededRandom(seed: number) {
   };
 }
 
-/**
- * Draw the page background:
- * - 'template': use the bundled notebook-template.jpg (already loaded)
- * - 'ruled': procedural ruled paper
- * - 'blank': plain off-white
- * - user custom image: stretch to fill
- */
 function drawPageBackground(
   ctx: CanvasRenderingContext2D,
   settings: RenderSettings,
@@ -52,12 +45,9 @@ function drawPageBackground(
   }
 }
 
-/**
- * Draw a faint grid overlay showing ruled line positions and row baselines.
- */
 function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
-  // Ruled lines — semi-transparent blue
   ctx.save();
+  // Ruled lines — semi-transparent blue
   ctx.strokeStyle = 'rgba(0, 120, 255, 0.25)';
   ctx.lineWidth = 2;
   ctx.setLineDash([12, 8]);
@@ -91,20 +81,36 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
   ctx.restore();
 }
 
+/**
+ * Render page for EXPORT (no grid overlay, scan filter applied).
+ */
 export async function renderPageAsync(
   page: LayoutPage,
   settings: RenderSettings,
   pageIndex: number
 ): Promise<HTMLCanvasElement> {
   const templateImg = settings.paperStyle === 'template' ? await getTemplateImage() : null;
-  return renderPage(page, settings, pageIndex, templateImg);
+  return renderPage(page, settings, pageIndex, templateImg, false);
+}
+
+/**
+ * Render page for PREVIEW (grid overlay if enabled, scan filter applied).
+ */
+export async function renderPagePreviewAsync(
+  page: LayoutPage,
+  settings: RenderSettings,
+  pageIndex: number
+): Promise<HTMLCanvasElement> {
+  const templateImg = settings.paperStyle === 'template' ? await getTemplateImage() : null;
+  return renderPage(page, settings, pageIndex, templateImg, settings.showGridOverlay);
 }
 
 export function renderPage(
   page: LayoutPage,
   settings: RenderSettings,
   pageIndex: number,
-  templateImg: HTMLImageElement | null = null
+  templateImg: HTMLImageElement | null = null,
+  drawOverlay: boolean = false
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = PAGE_WIDTH;
@@ -115,14 +121,7 @@ export function renderPage(
 
   drawPageBackground(ctx, settings, templateImg);
 
-  if (settings.showGridOverlay) {
-    drawGridOverlay(ctx, grid);
-  }
-
-  // Very neat: near-zero messiness regardless of slider when rendering per-word
-  // We expose the messiness factor but clamp it tightly
   const neatFactor = Math.min(settings.messiness, 1.0);
-
   const random = createSeededRandom(pageIndex * 7919 + 42);
 
   for (const item of page.items) {
@@ -134,7 +133,12 @@ export function renderPage(
   }
 
   if (settings.scanLook) {
-    applyScanFilter(canvas, ctx, random);
+    applyScanFilter(canvas, ctx, random, settings.scanIntensity ?? 'medium');
+  }
+
+  // Grid overlay is drawn AFTER scan filter so it's clearly visible, and ONLY for preview
+  if (drawOverlay) {
+    drawGridOverlay(ctx, grid);
   }
 
   return canvas;
@@ -148,9 +152,7 @@ function renderTextLine(
   random: () => number,
   grid: NotebookGrid
 ) {
-  // Neat student: baseline is exactly the grid baseline — zero drift
-  // Only allow the tiniest horizontal jitter controlled by messiness
-  const y = item.y; // already grid-snapped from layout engine
+  const y = item.y;
   const fontSize = item.fontSize;
 
   ctx.fillStyle = '#1a1a2e';
@@ -170,16 +172,12 @@ function renderTextLine(
   for (const word of item.words) {
     if (!word.text || word.text.trim() === '') continue;
 
-    // Near-zero jitter: max 0.3px horizontal, 0 vertical, 0 rotation
-    const xJitter = (random() - 0.5) * 0.6 * messiness; // max ±0.3px at messiness=1
-    // Zero rotation for neat appearance
-    const rotation = 0;
+    const xJitter = (random() - 0.5) * 0.6 * messiness;
 
     ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${fontSize}px "${fontFamily}"`;
 
     ctx.save();
     ctx.translate(x + xJitter, y);
-    if (rotation !== 0) ctx.rotate(rotation);
     ctx.fillText(word.text, 0, 0);
     ctx.restore();
 
@@ -197,7 +195,6 @@ function renderTable(
   const fontSize = Math.round(BODY_FONT_SIZE * 0.85);
   const cellPadding = 18;
 
-  // Draw grid borders — clean, no jitter
   ctx.strokeStyle = '#3a3a4a';
   ctx.lineWidth = 2.5;
   ctx.setLineDash([]);
@@ -212,7 +209,6 @@ function renderTable(
 
   for (const row of item.rows) {
     for (const cell of row.cells) {
-      // Compute text start Y: top of cell + padding + fontSize
       const lineSpacingInCell = Math.round(fontSize * 1.4);
       let textY = cell.y + cellPadding + fontSize;
 
@@ -220,7 +216,6 @@ function renderTable(
         let textX = cell.x + cellPadding;
         for (const word of line) {
           if (!word.text.trim()) continue;
-          // Near-zero jitter in tables too
           const jX = (random() - 0.5) * 0.4 * messiness;
           ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${fontSize}px "${fontFamily}"`;
           ctx.save();

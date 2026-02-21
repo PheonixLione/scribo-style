@@ -5,7 +5,7 @@ import { RenderSettings } from '../docx/types';
 import { parseDocx, getPlainText } from '../docx/parser';
 import type { ParseResult } from '../docx/types';
 import { layoutPages } from '../layout/engine';
-import { renderPageAsync, getTemplateImage } from '../render/canvasRenderer';
+import { renderPagePreviewAsync, renderPageAsync, getTemplateImage } from '../render/canvasRenderer';
 import { exportPDF } from '../export/pdfExport';
 import { exportPNGZip } from '../export/pngExport';
 import FileUpload from '../ui/FileUpload';
@@ -20,11 +20,14 @@ export default function Index() {
   const [settings, setSettings] = useState<RenderSettings>({
     paperStyle: 'template',
     handwritingStyle: 2,
-    messiness: 0.1,
+    messiness: 0,
     scanLook: false,
+    scanIntensity: 'medium',
     showGridOverlay: false,
+    baselineOffsetPx: 2,
   });
-  const [pages, setPages] = useState<HTMLCanvasElement[]>([]);
+  const [previewPages, setPreviewPages] = useState<HTMLCanvasElement[]>([]);
+  const [layoutResult, setLayoutResult] = useState<any[] | null>(null);
   const [progress, setProgress] = useState<{
     stage: string;
     current: number;
@@ -36,7 +39,8 @@ export default function Index() {
   const handleFileSelect = useCallback(async (f: File) => {
     setFile(f);
     setParseResult(null);
-    setPages([]);
+    setPreviewPages([]);
+    setLayoutResult(null);
     setRuntimeWarnings([]);
     setIsParsing(true);
     try {
@@ -54,7 +58,8 @@ export default function Index() {
   const handleClear = useCallback(() => {
     setFile(null);
     setParseResult(null);
-    setPages([]);
+    setPreviewPages([]);
+    setLayoutResult(null);
     setRuntimeWarnings([]);
   }, []);
 
@@ -62,14 +67,14 @@ export default function Index() {
     if (!parseResult || parseResult.blocks.length === 0) return;
 
     setIsGenerating(true);
-    setPages([]);
+    setPreviewPages([]);
+    setLayoutResult(null);
     setRuntimeWarnings([]);
     setProgress({ stage: 'Loading fonts…', current: 0, total: 0 });
 
     try {
       await new Promise(r => requestAnimationFrame(r));
 
-      // Pre-load template image if needed
       if (settings.paperStyle === 'template' && !settings.notebookImage) {
         setProgress({ stage: 'Loading notebook template…', current: 0, total: 0 });
         await getTemplateImage();
@@ -78,26 +83,28 @@ export default function Index() {
       setProgress({ stage: 'Laying out pages…', current: 0, total: 0 });
       await new Promise(r => requestAnimationFrame(r));
 
-      const { pages: layoutResult, fontWarnings } = await layoutPages(
+      const { pages: layoutResultPages, fontWarnings } = await layoutPages(
         parseResult.blocks,
         settings
       );
 
       if (fontWarnings.length > 0) setRuntimeWarnings(fontWarnings);
+      setLayoutResult(layoutResultPages);
 
-      const total = layoutResult.length;
+      const total = layoutResultPages.length;
       const rendered: HTMLCanvasElement[] = [];
 
       for (let i = 0; i < total; i++) {
         setProgress({ stage: 'Rendering', current: i + 1, total });
         await new Promise(r => requestAnimationFrame(r));
-        const canvas = await renderPageAsync(layoutResult[i], settings, i);
+        // Preview rendering includes grid overlay
+        const canvas = await renderPagePreviewAsync(layoutResultPages[i], settings, i);
         rendered.push(canvas);
       }
 
       setProgress({ stage: 'Done!', current: total, total });
       await new Promise(r => setTimeout(r, 300));
-      setPages(rendered);
+      setPreviewPages(rendered);
     } catch (e) {
       console.error('Generation failed:', e);
       setRuntimeWarnings([`Generation error: ${(e as Error).message}`]);
@@ -106,6 +113,27 @@ export default function Index() {
     setIsGenerating(false);
     setProgress(null);
   }, [parseResult, settings]);
+
+  /** Export functions render WITHOUT grid overlay */
+  const handleExportPDF = useCallback(async () => {
+    if (!layoutResult) return;
+    const exportPages: HTMLCanvasElement[] = [];
+    for (let i = 0; i < layoutResult.length; i++) {
+      const canvas = await renderPageAsync(layoutResult[i], settings, i);
+      exportPages.push(canvas);
+    }
+    exportPDF(exportPages);
+  }, [layoutResult, settings]);
+
+  const handleExportPNG = useCallback(async () => {
+    if (!layoutResult) return;
+    const exportPages: HTMLCanvasElement[] = [];
+    for (let i = 0; i < layoutResult.length; i++) {
+      const canvas = await renderPageAsync(layoutResult[i], settings, i);
+      exportPages.push(canvas);
+    }
+    exportPNGZip(exportPages);
+  }, [layoutResult, settings]);
 
   const plainText = parseResult ? getPlainText(parseResult.blocks) : '';
   const allWarnings = [
@@ -232,15 +260,15 @@ export default function Index() {
         )}
 
         {/* ── 3. Preview & download ────────────────────────────────────────── */}
-        {pages.length > 0 && (
+        {previewPages.length > 0 && (
           <section>
             <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
               3. Preview &amp; Download
             </h2>
             <PreviewPanel
-              pages={pages}
-              onDownloadPDF={() => exportPDF(pages)}
-              onDownloadPNG={() => exportPNGZip(pages)}
+              pages={previewPages}
+              onDownloadPDF={handleExportPDF}
+              onDownloadPNG={handleExportPNG}
             />
           </section>
         )}

@@ -4,11 +4,11 @@ export async function exportPDF(pages: HTMLCanvasElement[]): Promise<void> {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
   pdf.setProperties({
-    title: 'Generated Study Notes',
-    subject: 'Generated Study Notes',
+    title: 'Study Notes',
+    subject: 'Study Notes',
     author: 'NoteScribe',
-    keywords: 'Generated Study Notes',
-    creator: 'NoteScribe - Generated Study Notes',
+    keywords: 'study notes',
+    creator: 'NoteScribe',
   });
 
   for (let i = 0; i < pages.length; i++) {

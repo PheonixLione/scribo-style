@@ -62,7 +62,10 @@ export interface RenderSettings {
   handwritingStyle: number;
   messiness: number;
   scanLook: boolean;
+  scanIntensity?: 'low' | 'medium' | 'high';
   showGridOverlay: boolean;
+  /** Baseline offset calibration in px (-4 to +4) */
+  baselineOffsetPx?: number;
   /** Custom notebook image uploaded by the user, stretched to A4 */
   notebookImage?: HTMLImageElement | null;
   /** Detected (or user-confirmed) line spacing in canvas px for the custom image */
@@ -235,11 +238,13 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
    * Text baseline sits 65% of the way down the gap (from top line to bottom line).
    * This places ascenders clear of the top rule and descenders clear of the bottom.
    */
+  const baselineOffset = settings.baselineOffsetPx ?? 2;
+
   const rowBaseline = (rowIndex: number): number => {
     const topLine    = lineYPositions[rowIndex]     ?? firstLineY + rowIndex * lineSpacing;
     const bottomLine = lineYPositions[rowIndex + 1] ?? topLine + lineSpacing;
     // 62% of gap — puts baseline so ascenders clear top line, descenders clear bottom line
-    return Math.round(topLine + (bottomLine - topLine) * 0.62);
+    return Math.round(topLine + (bottomLine - topLine) * 0.62) + baselineOffset;
   };
 
   return { lineYPositions, lineSpacing, marginLineX, textStartX, textEndX, rowCount, rowBaseline };
