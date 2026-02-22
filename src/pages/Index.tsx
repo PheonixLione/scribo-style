@@ -57,6 +57,7 @@ export default function Index() {
       setParseResult({
         blocks: [],
         warnings: ['Failed to parse document: ' + (e as Error).message],
+        infos: [],
       });
     }
     setIsParsing(false);
@@ -176,7 +177,7 @@ export default function Index() {
 
       <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
         {/* ── A4 Notice ────────────────────────────────────────────────────── */}
-        <section className="rounded-xl border border-border bg-[hsl(48_60%_95%)] p-4">
+        <section id="a4-notice" className="rounded-xl border border-border bg-[hsl(48_60%_95%)] p-4">
           <div className="flex items-start gap-3">
             <FileText className="h-5 w-5 text-foreground shrink-0 mt-0.5" />
             <div>
@@ -216,6 +217,33 @@ export default function Index() {
             </div>
           )}
         </section>
+
+        {/* ── Info messages ──────────────────────────────────────────────── */}
+        {(parseResult?.infos ?? []).length > 0 && (
+          <section className="space-y-2">
+            {(parseResult?.infos ?? []).map((msg, i) => (
+              <div
+                key={`info-${i}`}
+                className="flex items-start gap-2 text-sm bg-secondary border border-border rounded-lg px-3 py-2"
+              >
+                <Info className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
+                <span className="text-foreground">
+                  {msg}{' '}
+                  <a
+                    href="#a4-notice"
+                    className="text-primary underline underline-offset-2 hover:text-primary/80"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      document.getElementById('a4-notice')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                  >
+                    Learn how
+                  </a>
+                </span>
+              </div>
+            ))}
+          </section>
+        )}
 
         {/* ── Warnings ─────────────────────────────────────────────────────── */}
         {allWarnings.length > 0 && (
