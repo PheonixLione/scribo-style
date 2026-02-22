@@ -4,8 +4,9 @@ import { DocBlock, InlineRun, ParseResult, TableRowData, TableCellData } from '.
 export async function parseDocx(file: File): Promise<ParseResult> {
   const arrayBuffer = await file.arrayBuffer();
   const warnings: string[] = [];
+  const infos: string[] = [];
 
-  warnings.push('A4 size not detected reliably; output will still be A4 but pagination may differ.');
+  infos.push('Output is generated in A4. For best page matching, set your DOCX to A4 and add page breaks where needed.');
 
   const result = await mammoth.convertToHtml({ arrayBuffer });
 
@@ -29,7 +30,7 @@ export async function parseDocx(file: File): Promise<ParseResult> {
     warnings.push('No content could be extracted from the document.');
   }
 
-  return { blocks, warnings };
+  return { blocks, warnings, infos };
 }
 
 function parseElement(el: Element, warnings: string[]): DocBlock[] {

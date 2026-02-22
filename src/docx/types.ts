@@ -31,6 +31,7 @@ export interface TableCellData {
 export interface ParseResult {
   blocks: DocBlock[];
   warnings: string[];
+  infos: string[];
 }
 
 // ── Notebook Row Grid ───────────────────────────────────────────────────────
