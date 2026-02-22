@@ -34,7 +34,7 @@ export interface ParseResult {
 }
 
 // ── Notebook Row Grid ───────────────────────────────────────────────────────
-export const SAFE_ZONE_INSET = 5; // px inset from each ruled line
+export const SAFE_ZONE_INSET = 10; // px inset from each ruled line (10px at 300 DPI)
 
 export interface NotebookGrid {
   /** Y positions of every ruled line (top of line) */
@@ -234,7 +234,9 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
 
   const rowCount = Math.max(lineYPositions.length - 1, 0);
   const safeHeight = lineSpacing - SAFE_ZONE_INSET * 2;
-  const baselineOffset = settings.baselineOffsetPx ?? 2;
+  // In ruled/template mode, ignore baselineOffsetPx — alignment is strict safeTop+ascent
+  const isRuled = settings.paperStyle === 'ruled' || settings.paperStyle === 'template';
+  const baselineOffset = isRuled ? 0 : (settings.baselineOffsetPx ?? 2);
 
   const safeTop = (rowIndex: number): number => {
     const topLine = lineYPositions[rowIndex] ?? firstLineY + rowIndex * lineSpacing;
@@ -247,8 +249,8 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
   };
 
   /**
-   * Baseline Y for row — positioned so ascent fills 65% of safe zone from top.
-   * This is a default; the renderer will recompute using actual font metrics.
+   * Baseline Y for row — in ruled modes this is strictly safeTop + ascent (computed by renderer).
+   * This default uses 65% as a rough estimate; the renderer overrides with font metrics.
    */
   const rowBaseline = (rowIndex: number): number => {
     const st = safeTop(rowIndex);
