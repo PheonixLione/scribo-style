@@ -1,5 +1,5 @@
-import { useState, useCallback } from 'react';
-import { Sparkles, AlertTriangle, Loader2, Info } from 'lucide-react';
+import { useState, useCallback, useEffect } from 'react';
+import { Sparkles, AlertTriangle, Loader2, Info, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { RenderSettings } from '../docx/types';
 import { parseDocx, getPlainText } from '../docx/parser';
@@ -11,6 +11,9 @@ import { exportPNGZip } from '../export/pngExport';
 import FileUpload from '../ui/FileUpload';
 import SettingsPanel from '../ui/SettingsPanel';
 import PreviewPanel from '../ui/PreviewPanel';
+import PaymentPopup from '../ui/PaymentPopup';
+import FeedbackButton from '../ui/FeedbackButton';
+import { trackVisit, trackGenerate, trackDownload, wasPopupShownThisSession } from '../lib/analytics';
 
 
 export default function Index() {
@@ -35,6 +38,10 @@ export default function Index() {
   } | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [runtimeWarnings, setRuntimeWarnings] = useState<string[]>([]);
+  const [showPayPopup, setShowPayPopup] = useState(false);
+
+  // Track visit once per session
+  useEffect(() => { trackVisit(); }, []);
 
   const handleFileSelect = useCallback(async (f: File) => {
     setFile(f);
@@ -73,6 +80,7 @@ export default function Index() {
     setProgress({ stage: 'Loading fonts…', current: 0, total: 0 });
 
     try {
+      trackGenerate();
       await new Promise(r => requestAnimationFrame(r));
 
       if (settings.paperStyle === 'template' && !settings.notebookImage) {
@@ -97,7 +105,6 @@ export default function Index() {
       for (let i = 0; i < total; i++) {
         setProgress({ stage: 'Rendering', current: i + 1, total });
         await new Promise(r => requestAnimationFrame(r));
-        // Preview rendering includes grid overlay
         const canvas = await renderPagePreviewAsync(layoutResultPages[i], settings, i);
         rendered.push(canvas);
       }
@@ -117,22 +124,31 @@ export default function Index() {
   /** Export functions render WITHOUT grid overlay */
   const handleExportPDF = useCallback(async () => {
     if (!layoutResult) return;
+    trackDownload();
     const exportPages: HTMLCanvasElement[] = [];
     for (let i = 0; i < layoutResult.length; i++) {
       const canvas = await renderPageAsync(layoutResult[i], settings, i);
       exportPages.push(canvas);
     }
     exportPDF(exportPages);
+    // Show payment popup once per session after download
+    if (!wasPopupShownThisSession()) {
+      setTimeout(() => setShowPayPopup(true), 1000);
+    }
   }, [layoutResult, settings]);
 
   const handleExportPNG = useCallback(async () => {
     if (!layoutResult) return;
+    trackDownload();
     const exportPages: HTMLCanvasElement[] = [];
     for (let i = 0; i < layoutResult.length; i++) {
       const canvas = await renderPageAsync(layoutResult[i], settings, i);
       exportPages.push(canvas);
     }
     exportPNGZip(exportPages);
+    if (!wasPopupShownThisSession()) {
+      setTimeout(() => setShowPayPopup(true), 1000);
+    }
   }, [layoutResult, settings]);
 
   const plainText = parseResult ? getPlainText(parseResult.blocks) : '';
@@ -159,6 +175,29 @@ export default function Index() {
       </header>
 
       <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
+        {/* ── A4 Notice ────────────────────────────────────────────────────── */}
+        <section className="rounded-xl border border-border bg-[hsl(48_60%_95%)] p-4">
+          <div className="flex items-start gap-3">
+            <FileText className="h-5 w-5 text-foreground shrink-0 mt-0.5" />
+            <div>
+              <h3 className="font-semibold text-foreground text-sm mb-2">📄 Important Notice</h3>
+              <p className="text-sm text-foreground mb-2">
+                Before uploading, make sure your document page size is set to <strong>A4</strong>.
+              </p>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">
+                How to Set A4 Page Size (in any word processing software):
+              </p>
+              <ol className="text-sm text-foreground space-y-0.5 list-decimal list-inside">
+                <li>Open your document</li>
+                <li>Go to <strong>Layout</strong> or <strong>Page Setup</strong></li>
+                <li>Click on <strong>Size</strong> (or Paper Size)</li>
+                <li>Select <strong>A4 (21 cm × 29.7 cm)</strong></li>
+                <li>Save the document before uploading</li>
+              </ol>
+            </div>
+          </div>
+        </section>
+
         {/* ── 1. Upload ──────────────────────────────────────────────────────── */}
         <section>
           <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
@@ -280,6 +319,12 @@ export default function Index() {
           NoteScribe — Handwritten Study Notes Generator
         </p>
       </footer>
+
+      {/* ── Floating feedback button ──────────────────────────────────────── */}
+      <FeedbackButton />
+
+      {/* ── Payment intent popup ──────────────────────────────────────────── */}
+      <PaymentPopup open={showPayPopup} onClose={() => setShowPayPopup(false)} />
     </div>
   );
 }

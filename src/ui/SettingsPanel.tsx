@@ -166,27 +166,29 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
         )}
       </div>
 
-      {/* ── Advanced: Baseline Offset ──────────────────────────────────────── */}
-      <div>
-        <Label className="text-sm font-semibold text-foreground mb-3 block">
-          Advanced: Baseline Offset ({settings.baselineOffsetPx ?? 2}px)
-        </Label>
-        <div className="flex items-center gap-4">
-          <span className="text-xs text-muted-foreground w-8">-4</span>
-          <Slider
-            value={[settings.baselineOffsetPx ?? 2]}
-            onValueChange={([v]) => onChange({ ...settings, baselineOffsetPx: v })}
-            min={-4}
-            max={4}
-            step={1}
-            className="flex-1"
-          />
-          <span className="text-xs text-muted-foreground w-8 text-right">+4</span>
+      {/* ── Advanced: Baseline Offset (blank paper only) ─────────────────── */}
+      {settings.paperStyle === 'blank' && (
+        <div>
+          <Label className="text-sm font-semibold text-foreground mb-3 block">
+            Advanced: Baseline Offset ({settings.baselineOffsetPx ?? 2}px)
+          </Label>
+          <div className="flex items-center gap-4">
+            <span className="text-xs text-muted-foreground w-8">-4</span>
+            <Slider
+              value={[settings.baselineOffsetPx ?? 2]}
+              onValueChange={([v]) => onChange({ ...settings, baselineOffsetPx: v })}
+              min={-4}
+              max={4}
+              step={1}
+              className="flex-1"
+            />
+            <span className="text-xs text-muted-foreground w-8 text-right">+4</span>
+          </div>
+          <p className="text-xs text-muted-foreground mt-1.5">
+            Fine-tune vertical text position (blank paper only).
+          </p>
         </div>
-        <p className="text-xs text-muted-foreground mt-1.5">
-          Fine-tune vertical text position between ruled lines.
-        </p>
-      </div>
+      )}
 
       {/* ── Grid Overlay (debug) ──────────────────────────────────────────── */}
       <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
