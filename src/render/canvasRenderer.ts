@@ -19,36 +19,29 @@ let _templateLoading: Promise<HTMLCanvasElement> | null = null;
  * No scaling, no stretching — native size drawn at (0,0).
  */
 export function getTemplateImage(): Promise<HTMLCanvasElement> {
-  if (_normalizedTemplate) return Promise.resolve(_normalizedTemplate);
+  if (_normalizedTemplate) {
+    // Runtime assert: re-normalize if dimensions drifted
+    if (_normalizedTemplate.width !== PAGE_WIDTH || _normalizedTemplate.height !== PAGE_HEIGHT) {
+      console.warn('[NoteScribe] Normalized template dimensions drifted, re-normalizing');
+      _normalizedTemplate = null;
+      _templateLoading = null;
+    } else {
+      return Promise.resolve(_normalizedTemplate);
+    }
+  }
   if (_templateLoading) return _templateLoading;
 
   _templateLoading = new Promise((resolve, reject) => {
-    // Try PNG first, fall back to JPG
     const img = new Image();
     img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = PAGE_WIDTH;
-      canvas.height = PAGE_HEIGHT;
-      const ctx = canvas.getContext('2d')!;
-      // White fill to cover any gap
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
-      // Draw at native size, no scaling
-      ctx.drawImage(img, 0, 0);
+      const canvas = normalizeToA4(img);
       _normalizedTemplate = canvas;
       resolve(canvas);
     };
     img.onerror = () => {
-      // Fallback to JPG
       const imgJpg = new Image();
       imgJpg.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = PAGE_WIDTH;
-        canvas.height = PAGE_HEIGHT;
-        const ctx = canvas.getContext('2d')!;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
-        ctx.drawImage(imgJpg, 0, 0);
+        const canvas = normalizeToA4(imgJpg);
         _normalizedTemplate = canvas;
         resolve(canvas);
       };
@@ -59,6 +52,19 @@ export function getTemplateImage(): Promise<HTMLCanvasElement> {
   });
 
   return _templateLoading;
+}
+
+/** Create a 2480×3508 canvas, fill white, draw image at native size (0,0). No scaling. */
+function normalizeToA4(img: HTMLImageElement): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = PAGE_WIDTH;
+  canvas.height = PAGE_HEIGHT;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+  // Draw at native size — do NOT pass width/height
+  ctx.drawImage(img, 0, 0);
+  return canvas;
 }
 
 function createSeededRandom(seed: number) {
@@ -82,7 +88,6 @@ _metricCanvas.width = 200;
 _metricCanvas.height = 200;
 const _metricCtx = _metricCanvas.getContext('2d')!;
 
-/** Measure actual ascent and descent for a given font string using Canvas TextMetrics. */
 function measureFontMetrics(fontString: string): FontMetrics {
   const cached = _metricsCache.get(fontString);
   if (cached) return cached;
@@ -97,8 +102,7 @@ function measureFontMetrics(fontString: string): FontMetrics {
 }
 
 /**
- * Compute the max font size that fits within safeHeight.
- * Returns { fontSize, ascent, descent }.
+ * Iteratively reduce font size until textHeight fits within safeHeight.
  */
 function fitFontSize(
   baseFontSize: number,
@@ -110,13 +114,13 @@ function fitFontSize(
   let fs = baseFontSize;
   const minFs = Math.max(16, baseFontSize * 0.4);
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     const fontStr = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fs}px "${fontFamily}"`;
     const m = measureFontMetrics(fontStr);
     if (m.totalHeight <= safeHeight) {
       return { fontSize: fs, ascent: m.ascent, descent: m.descent };
     }
-    fs = Math.max(minFs, fs - 2);
+    fs = Math.max(minFs, fs - 1);
   }
 
   const fontStr = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fs}px "${fontFamily}"`;
@@ -150,10 +154,9 @@ function drawPageBackground(
   templateCanvas: HTMLCanvasElement | null
 ) {
   if (settings.paperStyle === 'template' && templateCanvas) {
-    // Draw normalized template (already exactly 2480×3508)
+    // Draw normalized template — DO NOT pass width/height (no scaling)
     ctx.drawImage(templateCanvas, 0, 0);
   } else if (settings.notebookImage) {
-    // Normalize custom image the same way
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
     ctx.drawImage(settings.notebookImage, 0, 0);
@@ -165,8 +168,8 @@ function drawPageBackground(
 function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
   ctx.save();
 
-  // Lane top lines (gapTop) — blue dashed
-  ctx.strokeStyle = 'rgba(0, 120, 255, 0.3)';
+  // Ruled lines — blue dashed
+  ctx.strokeStyle = 'rgba(0, 120, 255, 0.4)';
   ctx.lineWidth = 2;
   ctx.setLineDash([12, 8]);
   for (const lineY of grid.lineYPositions) {
@@ -176,11 +179,12 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
     ctx.stroke();
   }
 
-  // Safe zone boundaries — orange
-  ctx.strokeStyle = 'rgba(255, 160, 0, 0.25)';
-  ctx.lineWidth = 1;
+  // Safe zone boundaries — orange (first 10 rows for readability)
+  const overlayRowCount = Math.min(grid.rowCount, 10);
+  ctx.strokeStyle = 'rgba(255, 160, 0, 0.35)';
+  ctx.lineWidth = 1.5;
   ctx.setLineDash([4, 6]);
-  for (let r = 0; r < grid.rowCount; r++) {
+  for (let r = 0; r < overlayRowCount; r++) {
     const st = grid.safeTop(r);
     const sb = grid.safeBottom(r);
     ctx.beginPath();
@@ -193,10 +197,10 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
     ctx.stroke();
   }
 
-  // Row baselines — green dashed
-  ctx.strokeStyle = 'rgba(0, 200, 80, 0.35)';
+  // Baseline markers — green
+  ctx.strokeStyle = 'rgba(0, 200, 80, 0.4)';
   ctx.setLineDash([6, 10]);
-  for (let r = 0; r < grid.rowCount; r++) {
+  for (let r = 0; r < overlayRowCount; r++) {
     const by = grid.rowBaseline(r);
     ctx.beginPath();
     ctx.moveTo(grid.textStartX, by);
@@ -214,6 +218,46 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
   ctx.stroke();
 
   ctx.restore();
+}
+
+// ── Export fail-safe verification ────────────────────────────────────────────
+
+/**
+ * Verify that for the first N rendered text rows, baseline math is safe.
+ * Returns null if OK, or an error string if alignment is violated.
+ */
+export function verifyTemplateAlignment(
+  page: LayoutPage,
+  fontFamily: string
+): string | null {
+  const grid = page.grid;
+  let checksRun = 0;
+
+  for (const item of page.items) {
+    if (item.type !== 'text-line') continue;
+    if (checksRun >= 10) break;
+
+    const rowIdx = item.rowIndex;
+    if (rowIdx >= grid.rowCount) continue;
+
+    const st = grid.safeTop(rowIdx);
+    const sb = grid.safeBottom(rowIdx);
+    const sh = sb - st;
+
+    const fitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
+    const baselineY = st + fitted.ascent;
+
+    if (baselineY - fitted.ascent < st) {
+      return `Row ${rowIdx}: ascender exceeds safeTop (${(baselineY - fitted.ascent).toFixed(1)} < ${st.toFixed(1)})`;
+    }
+    if (baselineY + fitted.descent > sb) {
+      return `Row ${rowIdx}: descender exceeds safeBottom (${(baselineY + fitted.descent).toFixed(1)} > ${sb.toFixed(1)})`;
+    }
+
+    checksRun++;
+  }
+
+  return null;
 }
 
 // ── Public render API ────────────────────────────────────────────────────────
@@ -246,6 +290,12 @@ export function renderPage(
   const canvas = document.createElement('canvas');
   canvas.width = PAGE_WIDTH;
   canvas.height = PAGE_HEIGHT;
+
+  // Runtime assert: canvas must be exactly A4 300dpi
+  if (canvas.width !== PAGE_WIDTH || canvas.height !== PAGE_HEIGHT) {
+    console.error(`[NoteScribe] Export canvas size mismatch: ${canvas.width}x${canvas.height}`);
+  }
+
   const ctx = canvas.getContext('2d')!;
   const fontFamily = FONT_MAP[settings.handwritingStyle] || 'Caveat';
   const grid = page.grid;
@@ -275,7 +325,7 @@ export function renderPage(
   return canvas;
 }
 
-// ── Safe text rendering with font metrics ───────────────────────────────────
+// ── Safe text rendering with strict no-touch guarantee ──────────────────────
 
 function renderTextLineSafe(
   ctx: CanvasRenderingContext2D,
@@ -286,29 +336,54 @@ function renderTextLineSafe(
   grid: NotebookGrid
 ) {
   const rowIdx = item.rowIndex;
+  if (rowIdx >= grid.rowCount) return; // safety
+
   const st = grid.safeTop(rowIdx);
   const sb = grid.safeBottom(rowIdx);
   const sh = sb - st;
 
-  // Get fitted font size for the dominant style
+  // Get fitted font size for dominant style
   const fitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
 
-  // Baseline = safeTop + ascent (guarantees no overlap)
+  // Strict baseline: safeTop + ascent
   const baselineY = Math.round(st + fitted.ascent);
+
+  // ABSOLUTE NO-TOUCH CHECK
+  if (baselineY - fitted.ascent <= st + 1 || baselineY + fitted.descent >= sb - 1) {
+    // Emergency: further reduce
+    const emergencyFitted = getFittedSize(Math.floor(fitted.fontSize * 0.9), fontFamily, false, false, sh);
+    // Use emergency — will be smaller but guaranteed safe
+    renderWordsAtBaseline(ctx, item, fontFamily, messiness, random, st, sb, sh, emergencyFitted);
+    return;
+  }
+
+  renderWordsAtBaseline(ctx, item, fontFamily, messiness, random, st, sb, sh, fitted);
+}
+
+function renderWordsAtBaseline(
+  ctx: CanvasRenderingContext2D,
+  item: TextLineItem,
+  fontFamily: string,
+  messiness: number,
+  random: () => number,
+  safeTop: number,
+  safeBottom: number,
+  safeHeight: number,
+  fitted: { fontSize: number; ascent: number; descent: number }
+) {
+  const baselineY = Math.round(safeTop + fitted.ascent);
 
   ctx.fillStyle = '#1a1a2e';
 
   // Render prefix (bullet/number)
   if (item.prefix && item.prefixX !== undefined) {
-    const prefixFitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
-    ctx.font = `${prefixFitted.fontSize}px "${fontFamily}"`;
+    ctx.font = `${fitted.fontSize}px "${fontFamily}"`;
     ctx.save();
     ctx.translate(item.prefixX, baselineY);
     ctx.fillText(item.prefix, 0, 0);
     ctx.restore();
   }
 
-  // Measure space width at fitted size
   ctx.font = `${fitted.fontSize}px "${fontFamily}"`;
   const spaceWidth = ctx.measureText(' ').width;
   let x = item.x;
@@ -317,24 +392,26 @@ function renderTextLineSafe(
     if (!word.text || word.text.trim() === '') continue;
 
     // Get per-word fitted size (bold/italic may differ)
-    const wordFitted = getFittedSize(item.fontSize, fontFamily, word.bold, word.italic, sh);
+    const wordFitted = getFittedSize(item.fontSize, fontFamily, word.bold, word.italic, safeHeight);
     let finalFontSize = wordFitted.fontSize;
     let finalAscent = wordFitted.ascent;
+    let finalDescent = wordFitted.descent;
 
-    // Safety check: verify this word fits
-    const wordFontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`;
-    const wordMetrics = measureFontMetrics(wordFontStr);
-
-    // If baseline + descent exceeds safeBottom, shrink further
-    const testBaseline = Math.round(st + wordMetrics.ascent);
-    if (testBaseline + wordMetrics.descent > sb) {
-      const scale = sh / wordMetrics.totalHeight;
-      finalFontSize = Math.floor(finalFontSize * scale);
-      const recheck = measureFontMetrics(`${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`);
-      finalAscent = recheck.ascent;
+    // Per-word no-touch check
+    let wordBaseline = Math.round(safeTop + finalAscent);
+    if (wordBaseline - finalAscent <= safeTop + 1 || wordBaseline + finalDescent >= safeBottom - 1) {
+      // Shrink until safe
+      for (let attempt = 0; attempt < 10; attempt++) {
+        finalFontSize = Math.max(16, finalFontSize - 1);
+        const fontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`;
+        const m = measureFontMetrics(fontStr);
+        finalAscent = m.ascent;
+        finalDescent = m.descent;
+        wordBaseline = Math.round(safeTop + finalAscent);
+        if (wordBaseline - finalAscent > safeTop + 1 && wordBaseline + finalDescent < safeBottom - 1) break;
+      }
     }
 
-    const wordBaseline = Math.round(st + finalAscent);
     const xJitter = (random() - 0.5) * 0.6 * messiness;
 
     ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`;

@@ -5,7 +5,8 @@ import { RenderSettings } from '../docx/types';
 import { parseDocx, getPlainText } from '../docx/parser';
 import type { ParseResult } from '../docx/types';
 import { layoutPages } from '../layout/engine';
-import { renderPagePreviewAsync, renderPageAsync, getTemplateImage } from '../render/canvasRenderer';
+import { renderPagePreviewAsync, renderPageAsync, getTemplateImage, verifyTemplateAlignment } from '../render/canvasRenderer';
+import { FONT_MAP } from '../docx/types';
 import { exportPDF } from '../export/pdfExport';
 import { exportPNGZip } from '../export/pngExport';
 import FileUpload from '../ui/FileUpload';
@@ -125,14 +126,31 @@ export default function Index() {
   /** Export functions render WITHOUT grid overlay */
   const handleExportPDF = useCallback(async () => {
     if (!layoutResult) return;
+
+    // Fail-safe: verify template alignment before export
+    if (settings.paperStyle === 'template') {
+      const fontFamily = FONT_MAP[settings.handwritingStyle] || 'Caveat';
+      for (let i = 0; i < Math.min(layoutResult.length, 3); i++) {
+        const err = verifyTemplateAlignment(layoutResult[i], fontFamily);
+        if (err) {
+          setRuntimeWarnings([`Template alignment failed — export blocked. ${err}`]);
+          return;
+        }
+      }
+    }
+
     trackDownload();
     const exportPages: HTMLCanvasElement[] = [];
     for (let i = 0; i < layoutResult.length; i++) {
       const canvas = await renderPageAsync(layoutResult[i], settings, i);
+      // Runtime assert: canvas must be exactly 2480x3508
+      if (canvas.width !== 2480 || canvas.height !== 3508) {
+        setRuntimeWarnings([`Export blocked: canvas size ${canvas.width}x${canvas.height} is not 2480x3508.`]);
+        return;
+      }
       exportPages.push(canvas);
     }
     exportPDF(exportPages);
-    // Show payment popup once per session after download
     if (!wasPopupShownThisSession()) {
       setTimeout(() => setShowPayPopup(true), 1000);
     }
@@ -140,10 +158,26 @@ export default function Index() {
 
   const handleExportPNG = useCallback(async () => {
     if (!layoutResult) return;
+
+    if (settings.paperStyle === 'template') {
+      const fontFamily = FONT_MAP[settings.handwritingStyle] || 'Caveat';
+      for (let i = 0; i < Math.min(layoutResult.length, 3); i++) {
+        const err = verifyTemplateAlignment(layoutResult[i], fontFamily);
+        if (err) {
+          setRuntimeWarnings([`Template alignment failed — export blocked. ${err}`]);
+          return;
+        }
+      }
+    }
+
     trackDownload();
     const exportPages: HTMLCanvasElement[] = [];
     for (let i = 0; i < layoutResult.length; i++) {
       const canvas = await renderPageAsync(layoutResult[i], settings, i);
+      if (canvas.width !== 2480 || canvas.height !== 3508) {
+        setRuntimeWarnings([`Export blocked: canvas size ${canvas.width}x${canvas.height} is not 2480x3508.`]);
+        return;
+      }
       exportPages.push(canvas);
     }
     exportPNGZip(exportPages);
