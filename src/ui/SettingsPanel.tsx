@@ -1,9 +1,8 @@
-import { useRef, useState, useCallback } from 'react';
 import { RenderSettings, FONT_MAP, FONT_LABELS, INK_PRESETS, InkColor } from '../docx/types';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { BookOpen, Upload, X, Loader2, ImageIcon } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import {
   Select,
   SelectContent,
@@ -11,7 +10,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { loadImageFromFile, detectNotebookLines } from '../lib/notebookDetector';
 
 interface SettingsPanelProps {
   settings: RenderSettings;
@@ -19,62 +17,15 @@ interface SettingsPanelProps {
 }
 
 export default function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [isDetecting, setIsDetecting] = useState(false);
-  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
-  const [detectionInfo, setDetectionInfo] = useState<string | null>(null);
-
-  const handleNotebookUpload = useCallback(async (file: File) => {
-    if (!file.type.startsWith('image/')) return;
-    setIsDetecting(true);
-    setDetectionInfo(null);
-    try {
-      const img = await loadImageFromFile(file);
-      const detection = detectNotebookLines(img);
-      setUploadedFileName(file.name);
-      setDetectionInfo(
-        `Detected ${detection.linePositions.length} lines, spacing ~${detection.lineSpacing}px` +
-        (detection.marginX ? `, margin at ${detection.marginX}px` : '')
-      );
-      onChange({
-        ...settings,
-        paperStyle: 'blank',
-        notebookImage: detection.image,
-        notebookLinePositions: detection.linePositions,
-        notebookLineSpacing: detection.lineSpacing,
-        notebookFirstLineY: detection.firstLineY,
-        notebookMarginX: detection.marginX ?? undefined,
-      });
-    } catch (e) {
-      setDetectionInfo('Failed to process image. Try a clearer photo.');
-    }
-    setIsDetecting(false);
-  }, [settings, onChange]);
-
-  const handleClearNotebook = useCallback(() => {
-    setUploadedFileName(null);
-    setDetectionInfo(null);
-    onChange({
-      ...settings,
-      notebookImage: null,
-      notebookLinePositions: undefined,
-      notebookLineSpacing: undefined,
-      notebookFirstLineY: undefined,
-      notebookMarginX: undefined,
-    });
-  }, [settings, onChange]);
-
-  const isCustomNotebook = !!settings.notebookImage;
-
   return (
     <div className="space-y-6">
       <div>
         <Label className="text-sm font-semibold text-foreground mb-3 block">Paper Style</Label>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button
-            onClick={() => onChange({ ...settings, paperStyle: 'blank', notebookImage: null, notebookLinePositions: undefined })}
+            onClick={() => onChange({ ...settings, paperStyle: 'blank' })}
             className={`relative rounded-xl border-2 p-4 text-left transition-all ${
-              settings.paperStyle === 'blank' && !isCustomNotebook
+              settings.paperStyle === 'blank'
                 ? 'border-primary bg-primary/5 shadow-sm'
                 : 'border-border hover:border-primary/30 bg-card'
             }`}
@@ -84,9 +35,9 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           </button>
 
           <button
-            onClick={() => onChange({ ...settings, paperStyle: 'ruled', notebookImage: null, notebookLinePositions: undefined })}
+            onClick={() => onChange({ ...settings, paperStyle: 'ruled' })}
             className={`relative rounded-xl border-2 p-4 text-left transition-all ${
-              settings.paperStyle === 'ruled' && !isCustomNotebook
+              settings.paperStyle === 'ruled'
                 ? 'border-primary bg-primary/5 shadow-sm'
                 : 'border-border hover:border-primary/30 bg-card'
             }`}
@@ -103,9 +54,9 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
           </button>
 
           <button
-            onClick={() => onChange({ ...settings, paperStyle: 'template', notebookImage: null, notebookLinePositions: undefined })}
+            onClick={() => onChange({ ...settings, paperStyle: 'template' })}
             className={`relative rounded-xl border-2 p-4 text-left transition-all ${
-              settings.paperStyle === 'template' && !isCustomNotebook
+              settings.paperStyle === 'template'
                 ? 'border-primary bg-primary/5 shadow-sm'
                 : 'border-border hover:border-primary/30 bg-card'
             }`}
@@ -126,73 +77,6 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">Built-in notebook template</p>
           </button>
-
-          <div
-            className={`relative rounded-xl border-2 p-4 text-left transition-all ${
-              isCustomNotebook
-                ? 'border-primary bg-primary/5 shadow-sm'
-                : 'border-border border-dashed hover:border-primary/30 bg-card'
-            }`}
-          >
-            {!isCustomNotebook ? (
-              <button
-                className="w-full"
-                onClick={() => fileRef.current?.click()}
-                disabled={isDetecting}
-              >
-                <div className="h-14 rounded-lg mb-2 bg-muted/50 flex items-center justify-center">
-                  {isDetecting ? (
-                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                  ) : (
-                    <Upload className="h-5 w-5 text-muted-foreground" />
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                  <p className="font-medium text-sm">Your Notebook</p>
-                </div>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Upload a photo of your notebook page
-                </p>
-              </button>
-            ) : (
-              <div>
-                <div className="h-14 rounded-lg mb-2 overflow-hidden bg-muted/30 flex items-center justify-center relative">
-                  {settings.notebookImage && (
-                    <img
-                      src={settings.notebookImage.src}
-                      alt="Notebook"
-                      className="h-full w-auto object-contain"
-                    />
-                  )}
-                  <button
-                    onClick={handleClearNotebook}
-                    className="absolute top-1 right-1 p-1 rounded-full bg-background/80 hover:bg-background border border-border"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <ImageIcon className="h-3.5 w-3.5 text-primary" />
-                  <p className="font-medium text-sm truncate">{uploadedFileName}</p>
-                </div>
-                {detectionInfo && (
-                  <p className="text-xs text-muted-foreground mt-0.5">{detectionInfo}</p>
-                )}
-              </div>
-            )}
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) handleNotebookUpload(f);
-                e.target.value = '';
-              }}
-            />
-          </div>
         </div>
       </div>
 
@@ -301,7 +185,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
         )}
       </div>
 
-      {settings.paperStyle === 'blank' && !isCustomNotebook && (
+      {settings.paperStyle === 'blank' && (
         <div>
           <Label className="text-sm font-semibold text-foreground mb-3 block">
             Advanced: Baseline Offset ({settings.baselineOffsetPx ?? 2}px)

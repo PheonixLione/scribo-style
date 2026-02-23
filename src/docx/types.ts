@@ -77,11 +77,6 @@ export interface RenderSettings {
   scanIntensity?: 'low' | 'medium' | 'high';
   showGridOverlay: boolean;
   baselineOffsetPx?: number;
-  notebookImage?: HTMLImageElement | null;
-  notebookLineSpacing?: number;
-  notebookFirstLineY?: number;
-  notebookLinePositions?: number[];
-  notebookMarginX?: number;
 }
 
 export interface LayoutWord {
@@ -234,20 +229,6 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
     for (let y = RULED_FIRST_LINE_Y; y < PAGE_HEIGHT - 20; y += lineSpacing) {
       lineYPositions.push(y);
     }
-  } else if (settings.notebookImage) {
-    lineSpacing  = settings.notebookLineSpacing ?? TEMPLATE_LINE_SPACING;
-    marginLineX  = settings.notebookMarginX ?? TEMPLATE_MARGIN_LINE_X;
-    textStartX   = marginLineX + 24;
-    textEndX     = PAGE_WIDTH - 140;
-    if (settings.notebookLinePositions && settings.notebookLinePositions.length > 2) {
-      lineYPositions = [...settings.notebookLinePositions];
-    } else {
-      const firstLineY = settings.notebookFirstLineY ?? TEMPLATE_FIRST_LINE_Y;
-      lineYPositions = [];
-      for (let y = firstLineY; y < PAGE_HEIGHT - 20; y += lineSpacing) {
-        lineYPositions.push(y);
-      }
-    }
   } else {
     lineSpacing  = RULED_LINE_SPACING;
     marginLineX  = RULED_MARGIN_LINE_X;
@@ -261,7 +242,7 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
 
   const rowCount = Math.max(lineYPositions.length - 1, 0);
   const safeHeight = lineSpacing - SAFE_ZONE_INSET * 2;
-  const isRuled = settings.paperStyle === 'ruled' || settings.paperStyle === 'template' || !!settings.notebookImage;
+  const isRuled = settings.paperStyle === 'ruled' || settings.paperStyle === 'template';
   const baselineOffset = isRuled ? 0 : (settings.baselineOffsetPx ?? 2);
 
   const safeTop = (rowIndex: number): number => {

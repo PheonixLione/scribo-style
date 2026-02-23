@@ -116,8 +116,6 @@ function drawPageBackground(
 ) {
   if (settings.paperStyle === 'template' && templateImg) {
     ctx.drawImage(templateImg, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
-  } else if (settings.notebookImage) {
-    ctx.drawImage(settings.notebookImage, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
   } else {
     drawBackground(ctx, settings.paperStyle === 'blank' ? 'blank' : 'ruled', PAGE_WIDTH, PAGE_HEIGHT);
   }

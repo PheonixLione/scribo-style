@@ -85,7 +85,7 @@ export default function Index() {
       trackGenerate();
       await new Promise(r => requestAnimationFrame(r));
 
-      if (settings.paperStyle === 'template' && !settings.notebookImage) {
+      if (settings.paperStyle === 'template') {
         setProgress({ stage: 'Loading notebook template…', current: 0, total: 0 });
         await getTemplateImage();
       }
