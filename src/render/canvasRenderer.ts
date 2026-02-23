@@ -355,7 +355,6 @@ function renderTextLineSafe(
     const wordWidth = ctx.measureText(word.text).width;
     const spaceJitter = (random() - 0.5) * 3.0 * hf;
     x += wordWidth + spaceWidth + spaceJitter;
-    wordIdx++;
   }
 }
 
