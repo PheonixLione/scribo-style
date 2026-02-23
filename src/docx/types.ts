@@ -60,21 +60,28 @@ export interface NotebookGrid {
   safeHeight: number;
 }
 
+export type InkColor = 'dark' | 'blue' | 'black';
+
+export const INK_PRESETS: Record<InkColor, { r: number; g: number; b: number; label: string }> = {
+  dark:  { r: 26,  g: 26,  b: 46,  label: 'Dark Blue-Black' },
+  blue:  { r: 10,  g: 40,  b: 160, label: 'Blue Ink' },
+  black: { r: 15,  g: 15,  b: 18,  label: 'Black Ink' },
+};
+
 export interface RenderSettings {
   paperStyle: 'blank' | 'ruled' | 'template';
   handwritingStyle: number;
   messiness: number;
+  inkColor: InkColor;
   scanLook: boolean;
   scanIntensity?: 'low' | 'medium' | 'high';
   showGridOverlay: boolean;
-  /** Baseline offset calibration in px (-4 to +4) */
   baselineOffsetPx?: number;
-  /** Custom notebook image uploaded by the user, stretched to A4 */
   notebookImage?: HTMLImageElement | null;
-  /** Detected (or user-confirmed) line spacing in canvas px for the custom image */
   notebookLineSpacing?: number;
-  /** Y offset of first ruled line in custom image (canvas px) */
   notebookFirstLineY?: number;
+  notebookLinePositions?: number[];
+  notebookMarginX?: number;
 }
 
 export interface LayoutWord {
@@ -229,13 +236,17 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
     }
   } else if (settings.notebookImage) {
     lineSpacing  = settings.notebookLineSpacing ?? TEMPLATE_LINE_SPACING;
-    const firstLineY = settings.notebookFirstLineY ?? TEMPLATE_FIRST_LINE_Y;
-    marginLineX  = TEMPLATE_MARGIN_LINE_X;
+    marginLineX  = settings.notebookMarginX ?? TEMPLATE_MARGIN_LINE_X;
     textStartX   = marginLineX + 24;
     textEndX     = PAGE_WIDTH - 140;
-    lineYPositions = [];
-    for (let y = firstLineY; y < PAGE_HEIGHT - 20; y += lineSpacing) {
-      lineYPositions.push(y);
+    if (settings.notebookLinePositions && settings.notebookLinePositions.length > 2) {
+      lineYPositions = [...settings.notebookLinePositions];
+    } else {
+      const firstLineY = settings.notebookFirstLineY ?? TEMPLATE_FIRST_LINE_Y;
+      lineYPositions = [];
+      for (let y = firstLineY; y < PAGE_HEIGHT - 20; y += lineSpacing) {
+        lineYPositions.push(y);
+      }
     }
   } else {
     lineSpacing  = RULED_LINE_SPACING;
@@ -250,7 +261,7 @@ export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
 
   const rowCount = Math.max(lineYPositions.length - 1, 0);
   const safeHeight = lineSpacing - SAFE_ZONE_INSET * 2;
-  const isRuled = settings.paperStyle === 'ruled' || settings.paperStyle === 'template';
+  const isRuled = settings.paperStyle === 'ruled' || settings.paperStyle === 'template' || !!settings.notebookImage;
   const baselineOffset = isRuled ? 0 : (settings.baselineOffsetPx ?? 2);
 
   const safeTop = (rowIndex: number): number => {

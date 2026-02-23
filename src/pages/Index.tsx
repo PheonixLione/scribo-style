@@ -24,6 +24,7 @@ export default function Index() {
     paperStyle: 'template',
     handwritingStyle: 2,
     messiness: 0,
+    inkColor: 'dark',
     scanLook: false,
     scanIntensity: 'medium',
     showGridOverlay: false,

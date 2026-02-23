@@ -1,7 +1,7 @@
 import {
   LayoutPage, TextLineItem, TableLayoutItem,
   PAGE_WIDTH, PAGE_HEIGHT, BODY_FONT_SIZE,
-  FONT_MAP, RenderSettings, NotebookGrid,
+  FONT_MAP, RenderSettings, NotebookGrid, INK_PRESETS,
 } from '../docx/types';
 import { drawBackground } from '../paper/backgrounds';
 import { applyScanFilter } from '../filters/scanFilter';
@@ -216,11 +216,13 @@ export function renderPage(
   const neatFactor = Math.min(settings.messiness, 1.0);
   const random = createSeededRandom(pageIndex * 7919 + 42);
 
+  const ink = INK_PRESETS[settings.inkColor] ?? INK_PRESETS.dark;
+
   for (const item of page.items) {
     if (item.type === 'text-line') {
-      renderTextLineSafe(ctx, item, fontFamily, neatFactor, random, grid);
+      renderTextLineSafe(ctx, item, fontFamily, neatFactor, random, grid, ink);
     } else if (item.type === 'table') {
-      renderTable(ctx, item, fontFamily, neatFactor, random, grid);
+      renderTable(ctx, item, fontFamily, neatFactor, random, grid, ink);
     }
   }
 
@@ -237,13 +239,16 @@ export function renderPage(
 
 // ── Safe text rendering with font metrics ───────────────────────────────────
 
+interface InkRGB { r: number; g: number; b: number }
+
 function renderTextLineSafe(
   ctx: CanvasRenderingContext2D,
   item: TextLineItem,
   fontFamily: string,
   messiness: number,
   random: () => number,
-  grid: NotebookGrid
+  grid: NotebookGrid,
+  ink: InkRGB
 ) {
   const rowIdx = item.rowIndex;
   const st = grid.safeTop(rowIdx);
@@ -253,14 +258,24 @@ function renderTextLineSafe(
   const fitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
   const baselineY = Math.round(st + fitted.ascent);
 
-  const baseInkR = 26, baseInkG = 26, baseInkB = 46;
+  // Human factor: even at messiness=0 we apply a base level of imperfection
+  // to make it look handwritten, not machine-generated
+  const hf = 0.4 + messiness * 0.6;
+
+  // Per-line drift: a gentle consistent drift that affects the whole line
+  // simulating how a hand naturally drifts while writing across a page
+  const lineDriftY = (random() - 0.5) * 2.0 * hf;
+  const lineDriftAngle = (random() - 0.5) * 0.004 * hf;
+
+  // Pen pressure simulation: varies across the line
+  const pressureBase = 0.85 + random() * 0.15;
 
   if (item.prefix && item.prefixX !== undefined) {
     const prefixFitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
     ctx.font = `${prefixFitted.fontSize}px "${fontFamily}"`;
-    ctx.fillStyle = `rgb(${baseInkR},${baseInkG},${baseInkB})`;
+    ctx.fillStyle = `rgb(${ink.r},${ink.g},${ink.b})`;
     ctx.save();
-    ctx.translate(item.prefixX, baselineY);
+    ctx.translate(item.prefixX, baselineY + lineDriftY);
     ctx.fillText(item.prefix, 0, 0);
     ctx.restore();
   }
@@ -268,8 +283,6 @@ function renderTextLineSafe(
   ctx.font = `${fitted.fontSize}px "${fontFamily}"`;
   const spaceWidth = ctx.measureText(' ').width;
   let x = item.x;
-
-  const baseHumanFactor = 0.3 + messiness * 0.7;
 
   for (const word of item.words) {
     if (!word.text || word.text.trim() === '') continue;
@@ -288,44 +301,61 @@ function renderTextLineSafe(
       finalAscent = recheck.ascent;
     }
 
-    const sizeJitter = Math.round((random() - 0.5) * 2 * baseHumanFactor);
-    const jitteredSize = Math.max(finalFontSize - 2, Math.min(finalFontSize + 2, finalFontSize + sizeJitter));
-
-    const jitteredFontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${jitteredSize}px "${fontFamily}"`;
-    const jitteredMetrics = measureFontMetrics(jitteredFontStr);
-
-    let useFontSize = jitteredSize;
-    let useAscent = jitteredMetrics.ascent;
-    if (jitteredMetrics.totalHeight > sh) {
+    // Per-word size variation: subtle, like real handwriting where letter
+    // sizes vary naturally
+    const sizeVar = Math.round((random() - 0.5) * 3 * hf);
+    let useFontSize = Math.max(finalFontSize - 2, Math.min(finalFontSize + 2, finalFontSize + sizeVar));
+    const checkStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${useFontSize}px "${fontFamily}"`;
+    const checkMetrics = measureFontMetrics(checkStr);
+    let useAscent = checkMetrics.ascent;
+    if (checkMetrics.totalHeight > sh) {
       useFontSize = finalFontSize;
       useAscent = finalAscent;
     }
 
     const wordBaseline = Math.round(st + useAscent);
 
-    const xJitter = (random() - 0.5) * 1.2 * baseHumanFactor;
-    const yJitter = (random() - 0.5) * 1.6 * baseHumanFactor;
-    const rotation = (random() - 0.5) * 0.012 * baseHumanFactor;
+    // Progressive drift across the line: text naturally drifts up or down
+    const progressiveDrift = lineDriftAngle * (x - item.x);
 
-    const inkVariation = Math.round((random() - 0.5) * 12 * baseHumanFactor);
-    const r = Math.max(0, Math.min(255, baseInkR + inkVariation));
-    const g = Math.max(0, Math.min(255, baseInkG + inkVariation));
-    const b = Math.max(0, Math.min(255, baseInkB + inkVariation + Math.round(random() * 4)));
+    // Per-word jitter
+    const xJitter = (random() - 0.5) * 2.0 * hf;
+    const yJitter = (random() - 0.5) * 2.5 * hf + lineDriftY + progressiveDrift;
+    const rotation = (random() - 0.5) * 0.018 * hf + lineDriftAngle * 0.3;
 
+    // Ink variation: pen pressure changes produce lighter/darker strokes
+    const pressure = pressureBase + (random() - 0.5) * 0.25 * hf;
+    const inkDarken = Math.round((random() - 0.5) * 18 * hf);
+    const pressureAlpha = Math.max(0.7, Math.min(1.0, pressure));
+
+    const r = Math.max(0, Math.min(255, ink.r + inkDarken));
+    const g = Math.max(0, Math.min(255, ink.g + inkDarken));
+    const b = Math.max(0, Math.min(255, ink.b + inkDarken + Math.round(random() * 5 * hf)));
+
+    ctx.globalAlpha = pressureAlpha;
     ctx.fillStyle = `rgb(${r},${g},${b})`;
     ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${useFontSize}px "${fontFamily}"`;
 
     ctx.save();
     ctx.translate(x + xJitter, wordBaseline + yJitter);
-    if (Math.abs(rotation) > 0.001) {
+    if (Math.abs(rotation) > 0.0005) {
       ctx.rotate(rotation);
+    }
+
+    // Draw text with slight stroke for pen-pressure thickness variation
+    if (hf > 0.5 && random() > 0.7) {
+      ctx.lineWidth = 0.3 + random() * 0.4 * hf;
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.strokeText(word.text, 0, 0);
     }
     ctx.fillText(word.text, 0, 0);
     ctx.restore();
+    ctx.globalAlpha = 1.0;
 
     const wordWidth = ctx.measureText(word.text).width;
-    const spaceJitter = (random() - 0.5) * 1.5 * baseHumanFactor;
+    const spaceJitter = (random() - 0.5) * 3.0 * hf;
     x += wordWidth + spaceWidth + spaceJitter;
+    wordIdx++;
   }
 }
 
@@ -335,11 +365,12 @@ function renderTable(
   fontFamily: string,
   messiness: number,
   random: () => number,
-  grid: NotebookGrid
+  grid: NotebookGrid,
+  ink: InkRGB
 ) {
   const baseFontSize = Math.round(BODY_FONT_SIZE * 0.85);
   const cellPadding = 18;
-  const baseHumanFactor = 0.3 + messiness * 0.7;
+  const hf = 0.4 + messiness * 0.6;
 
   ctx.strokeStyle = '#3a3a4a';
   ctx.lineWidth = 2.5;
@@ -350,8 +381,6 @@ function renderTable(
       ctx.strokeRect(cell.x, cell.y, cell.width, cell.height);
     }
   }
-
-  const baseInkR = 26, baseInkG = 26, baseInkB = 46;
 
   for (const row of item.rows) {
     for (const cell of row.cells) {
@@ -364,17 +393,22 @@ function renderTable(
         let textX = cell.x + cellPadding;
         for (const word of line) {
           if (!word.text.trim()) continue;
-          const jX = (random() - 0.5) * 0.8 * baseHumanFactor;
-          const jY = (random() - 0.5) * 0.8 * baseHumanFactor;
+          const jX = (random() - 0.5) * 1.5 * hf;
+          const jY = (random() - 0.5) * 1.5 * hf;
           const wf = getFittedSize(baseFontSize, fontFamily, word.bold, word.italic, cellSafeHeight);
 
-          const inkVar = Math.round((random() - 0.5) * 10 * baseHumanFactor);
-          ctx.fillStyle = `rgb(${Math.max(0, baseInkR + inkVar)},${Math.max(0, baseInkG + inkVar)},${Math.max(0, baseInkB + inkVar)})`;
+          const inkVar = Math.round((random() - 0.5) * 14 * hf);
+          const pressure = 0.8 + random() * 0.2;
+          ctx.globalAlpha = Math.max(0.75, pressure);
+          ctx.fillStyle = `rgb(${Math.max(0, ink.r + inkVar)},${Math.max(0, ink.g + inkVar)},${Math.max(0, ink.b + inkVar)})`;
           ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${wf.fontSize}px "${fontFamily}"`;
           ctx.save();
           ctx.translate(textX + jX, textY + jY);
+          const rot = (random() - 0.5) * 0.012 * hf;
+          if (Math.abs(rot) > 0.001) ctx.rotate(rot);
           ctx.fillText(word.text, 0, 0);
           ctx.restore();
+          ctx.globalAlpha = 1.0;
           textX += ctx.measureText(word.text).width + 7;
         }
         textY += lineSpacingInCell;

@@ -1,8 +1,9 @@
-import { RenderSettings, FONT_MAP, FONT_LABELS } from '../docx/types';
+import { useRef, useState, useCallback } from 'react';
+import { RenderSettings, FONT_MAP, FONT_LABELS, INK_PRESETS, InkColor } from '../docx/types';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Upload, X, Loader2, ImageIcon } from 'lucide-react';
 import {
   Select,
   SelectContent,
@@ -10,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { loadImageFromFile, detectNotebookLines } from '../lib/notebookDetector';
 
 interface SettingsPanelProps {
   settings: RenderSettings;
@@ -17,17 +19,62 @@ interface SettingsPanelProps {
 }
 
 export default function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [detectionInfo, setDetectionInfo] = useState<string | null>(null);
+
+  const handleNotebookUpload = useCallback(async (file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    setIsDetecting(true);
+    setDetectionInfo(null);
+    try {
+      const img = await loadImageFromFile(file);
+      const detection = detectNotebookLines(img);
+      setUploadedFileName(file.name);
+      setDetectionInfo(
+        `Detected ${detection.linePositions.length} lines, spacing ~${detection.lineSpacing}px` +
+        (detection.marginX ? `, margin at ${detection.marginX}px` : '')
+      );
+      onChange({
+        ...settings,
+        paperStyle: 'blank',
+        notebookImage: detection.image,
+        notebookLinePositions: detection.linePositions,
+        notebookLineSpacing: detection.lineSpacing,
+        notebookFirstLineY: detection.firstLineY,
+        notebookMarginX: detection.marginX ?? undefined,
+      });
+    } catch (e) {
+      setDetectionInfo('Failed to process image. Try a clearer photo.');
+    }
+    setIsDetecting(false);
+  }, [settings, onChange]);
+
+  const handleClearNotebook = useCallback(() => {
+    setUploadedFileName(null);
+    setDetectionInfo(null);
+    onChange({
+      ...settings,
+      notebookImage: null,
+      notebookLinePositions: undefined,
+      notebookLineSpacing: undefined,
+      notebookFirstLineY: undefined,
+      notebookMarginX: undefined,
+    });
+  }, [settings, onChange]);
+
+  const isCustomNotebook = !!settings.notebookImage;
+
   return (
     <div className="space-y-6">
-      {/* ── Paper Style ─────────────────────────────────────────────────── */}
       <div>
         <Label className="text-sm font-semibold text-foreground mb-3 block">Paper Style</Label>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {/* Blank */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button
-            onClick={() => onChange({ ...settings, paperStyle: 'blank', notebookImage: null })}
+            onClick={() => onChange({ ...settings, paperStyle: 'blank', notebookImage: null, notebookLinePositions: undefined })}
             className={`relative rounded-xl border-2 p-4 text-left transition-all ${
-              settings.paperStyle === 'blank'
+              settings.paperStyle === 'blank' && !isCustomNotebook
                 ? 'border-primary bg-primary/5 shadow-sm'
                 : 'border-border hover:border-primary/30 bg-card'
             }`}
@@ -36,11 +83,10 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
             <p className="font-medium text-sm">Blank Paper</p>
           </button>
 
-          {/* Ruled */}
           <button
-            onClick={() => onChange({ ...settings, paperStyle: 'ruled', notebookImage: null })}
+            onClick={() => onChange({ ...settings, paperStyle: 'ruled', notebookImage: null, notebookLinePositions: undefined })}
             className={`relative rounded-xl border-2 p-4 text-left transition-all ${
-              settings.paperStyle === 'ruled'
+              settings.paperStyle === 'ruled' && !isCustomNotebook
                 ? 'border-primary bg-primary/5 shadow-sm'
                 : 'border-border hover:border-primary/30 bg-card'
             }`}
@@ -56,11 +102,10 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
             <p className="font-medium text-sm">Ruled Notebook</p>
           </button>
 
-          {/* Template (bundled page.docx image) */}
           <button
-            onClick={() => onChange({ ...settings, paperStyle: 'template', notebookImage: null })}
+            onClick={() => onChange({ ...settings, paperStyle: 'template', notebookImage: null, notebookLinePositions: undefined })}
             className={`relative rounded-xl border-2 p-4 text-left transition-all ${
-              settings.paperStyle === 'template'
+              settings.paperStyle === 'template' && !isCustomNotebook
                 ? 'border-primary bg-primary/5 shadow-sm'
                 : 'border-border hover:border-primary/30 bg-card'
             }`}
@@ -77,14 +122,106 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
             </div>
             <div className="flex items-center gap-1.5">
               <BookOpen className="h-3.5 w-3.5 text-primary" />
-              <p className="font-medium text-sm">Ruled Notebook – Classic</p>
+              <p className="font-medium text-sm">Ruled Notebook -- Classic</p>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">Built-in notebook template</p>
           </button>
+
+          <div
+            className={`relative rounded-xl border-2 p-4 text-left transition-all ${
+              isCustomNotebook
+                ? 'border-primary bg-primary/5 shadow-sm'
+                : 'border-border border-dashed hover:border-primary/30 bg-card'
+            }`}
+          >
+            {!isCustomNotebook ? (
+              <button
+                className="w-full"
+                onClick={() => fileRef.current?.click()}
+                disabled={isDetecting}
+              >
+                <div className="h-14 rounded-lg mb-2 bg-muted/50 flex items-center justify-center">
+                  {isDetecting ? (
+                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                  ) : (
+                    <Upload className="h-5 w-5 text-muted-foreground" />
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                  <p className="font-medium text-sm">Your Notebook</p>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Upload a photo of your notebook page
+                </p>
+              </button>
+            ) : (
+              <div>
+                <div className="h-14 rounded-lg mb-2 overflow-hidden bg-muted/30 flex items-center justify-center relative">
+                  {settings.notebookImage && (
+                    <img
+                      src={settings.notebookImage.src}
+                      alt="Notebook"
+                      className="h-full w-auto object-contain"
+                    />
+                  )}
+                  <button
+                    onClick={handleClearNotebook}
+                    className="absolute top-1 right-1 p-1 rounded-full bg-background/80 hover:bg-background border border-border"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <ImageIcon className="h-3.5 w-3.5 text-primary" />
+                  <p className="font-medium text-sm truncate">{uploadedFileName}</p>
+                </div>
+                {detectionInfo && (
+                  <p className="text-xs text-muted-foreground mt-0.5">{detectionInfo}</p>
+                )}
+              </div>
+            )}
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleNotebookUpload(f);
+                e.target.value = '';
+              }}
+            />
+          </div>
         </div>
       </div>
 
-      {/* ── Handwriting Style ─────────────────────────────────────────────── */}
+      <div>
+        <Label className="text-sm font-semibold text-foreground mb-3 block">Ink Color</Label>
+        <div className="flex gap-3">
+          {(Object.keys(INK_PRESETS) as InkColor[]).map((color) => {
+            const preset = INK_PRESETS[color];
+            return (
+              <button
+                key={color}
+                onClick={() => onChange({ ...settings, inkColor: color })}
+                className={`flex items-center gap-2 rounded-xl border-2 px-4 py-2.5 transition-all ${
+                  settings.inkColor === color
+                    ? 'border-primary bg-primary/5'
+                    : 'border-border hover:border-primary/30 bg-card'
+                }`}
+              >
+                <div
+                  className="w-4 h-4 rounded-full border border-border/50"
+                  style={{ backgroundColor: `rgb(${preset.r},${preset.g},${preset.b})` }}
+                />
+                <span className="text-sm font-medium">{preset.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div>
         <Label className="text-sm font-semibold text-foreground mb-3 block">Handwriting Style</Label>
         <div className="grid grid-cols-1 gap-2">
@@ -111,7 +248,6 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
         </div>
       </div>
 
-      {/* ── Messiness ─────────────────────────────────────────────────────── */}
       <div>
         <Label className="text-sm font-semibold text-foreground mb-3 block">
           Handwriting Neatness
@@ -133,7 +269,6 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
         </p>
       </div>
 
-      {/* ── Scan Look ─────────────────────────────────────────────────────── */}
       <div className="space-y-3">
         <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
           <div>
@@ -157,17 +292,16 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="low">Low — Subtle</SelectItem>
-                <SelectItem value="medium">Medium — Default</SelectItem>
-                <SelectItem value="high">High — Heavy scan</SelectItem>
+                <SelectItem value="low">Low -- Subtle</SelectItem>
+                <SelectItem value="medium">Medium -- Default</SelectItem>
+                <SelectItem value="high">High -- Heavy scan</SelectItem>
               </SelectContent>
             </Select>
           </div>
         )}
       </div>
 
-      {/* ── Advanced: Baseline Offset (blank paper only) ─────────────────── */}
-      {settings.paperStyle === 'blank' && (
+      {settings.paperStyle === 'blank' && !isCustomNotebook && (
         <div>
           <Label className="text-sm font-semibold text-foreground mb-3 block">
             Advanced: Baseline Offset ({settings.baselineOffsetPx ?? 2}px)
@@ -190,7 +324,6 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
         </div>
       )}
 
-      {/* ── Grid Overlay (debug) ──────────────────────────────────────────── */}
       <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
         <div>
           <Label className="text-sm font-semibold text-foreground">Show Grid Overlay</Label>
