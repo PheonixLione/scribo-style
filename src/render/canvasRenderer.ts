@@ -5,21 +5,59 @@ import {
 } from '../docx/types';
 import { drawBackground } from '../paper/backgrounds';
 import { applyScanFilter } from '../filters/scanFilter';
-import notebookTemplateUrl from '../assets/notebook-template.jpg';
+import notebookTemplatePngUrl from '../assets/notebook-template.png';
+import notebookTemplateJpgUrl from '../assets/notebook-template.jpg';
 
-// Preload the notebook template image once
-let _templateImage: HTMLImageElement | null = null;
-let _templateLoading: Promise<HTMLImageElement> | null = null;
+// ── Template image loading with normalization to 2480×3508 ──────────────────
 
-export function getTemplateImage(): Promise<HTMLImageElement> {
-  if (_templateImage) return Promise.resolve(_templateImage);
+let _normalizedTemplate: HTMLCanvasElement | null = null;
+let _templateLoading: Promise<HTMLCanvasElement> | null = null;
+
+/**
+ * Load the notebook template and normalize it to exactly 2480×3508.
+ * If the source image is e.g. 2480×3507, a 1px white strip fills the bottom.
+ * No scaling, no stretching — native size drawn at (0,0).
+ */
+export function getTemplateImage(): Promise<HTMLCanvasElement> {
+  if (_normalizedTemplate) return Promise.resolve(_normalizedTemplate);
   if (_templateLoading) return _templateLoading;
+
   _templateLoading = new Promise((resolve, reject) => {
+    // Try PNG first, fall back to JPG
     const img = new Image();
-    img.onload = () => { _templateImage = img; resolve(img); };
-    img.onerror = reject;
-    img.src = notebookTemplateUrl;
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = PAGE_WIDTH;
+      canvas.height = PAGE_HEIGHT;
+      const ctx = canvas.getContext('2d')!;
+      // White fill to cover any gap
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+      // Draw at native size, no scaling
+      ctx.drawImage(img, 0, 0);
+      _normalizedTemplate = canvas;
+      resolve(canvas);
+    };
+    img.onerror = () => {
+      // Fallback to JPG
+      const imgJpg = new Image();
+      imgJpg.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = PAGE_WIDTH;
+        canvas.height = PAGE_HEIGHT;
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+        ctx.drawImage(imgJpg, 0, 0);
+        _normalizedTemplate = canvas;
+        resolve(canvas);
+      };
+      imgJpg.onerror = reject;
+      imgJpg.src = notebookTemplateJpgUrl;
+    };
+    img.src = notebookTemplatePngUrl;
   });
+
   return _templateLoading;
 }
 
@@ -50,7 +88,6 @@ function measureFontMetrics(fontString: string): FontMetrics {
   if (cached) return cached;
 
   _metricCtx.font = fontString;
-  // Use a sample that includes descenders and ascenders
   const m = _metricCtx.measureText('Aygjpqy|ÁÉÍ');
   const ascent = m.actualBoundingBoxAscent;
   const descent = m.actualBoundingBoxDescent;
@@ -71,19 +108,17 @@ function fitFontSize(
   safeHeight: number
 ): { fontSize: number; ascent: number; descent: number } {
   let fs = baseFontSize;
-  const minFs = Math.max(20, baseFontSize * 0.5);
+  const minFs = Math.max(16, baseFontSize * 0.4);
 
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 20; i++) {
     const fontStr = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fs}px "${fontFamily}"`;
     const m = measureFontMetrics(fontStr);
     if (m.totalHeight <= safeHeight) {
       return { fontSize: fs, ascent: m.ascent, descent: m.descent };
     }
-    // Reduce by 2px each iteration
     fs = Math.max(minFs, fs - 2);
   }
 
-  // Fallback: use minimum size
   const fontStr = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fs}px "${fontFamily}"`;
   const m = measureFontMetrics(fontStr);
   return { fontSize: fs, ascent: m.ascent, descent: m.descent };
@@ -112,12 +147,16 @@ function getFittedSize(
 function drawPageBackground(
   ctx: CanvasRenderingContext2D,
   settings: RenderSettings,
-  templateImg: HTMLImageElement | null
+  templateCanvas: HTMLCanvasElement | null
 ) {
-  if (settings.paperStyle === 'template' && templateImg) {
-    ctx.drawImage(templateImg, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+  if (settings.paperStyle === 'template' && templateCanvas) {
+    // Draw normalized template (already exactly 2480×3508)
+    ctx.drawImage(templateCanvas, 0, 0);
   } else if (settings.notebookImage) {
-    ctx.drawImage(settings.notebookImage, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+    // Normalize custom image the same way
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+    ctx.drawImage(settings.notebookImage, 0, 0);
   } else {
     drawBackground(ctx, settings.paperStyle === 'blank' ? 'blank' : 'ruled', PAGE_WIDTH, PAGE_HEIGHT);
   }
@@ -126,8 +165,8 @@ function drawPageBackground(
 function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
   ctx.save();
 
-  // Ruled lines — blue dashed
-  ctx.strokeStyle = 'rgba(0, 120, 255, 0.25)';
+  // Lane top lines (gapTop) — blue dashed
+  ctx.strokeStyle = 'rgba(0, 120, 255, 0.3)';
   ctx.lineWidth = 2;
   ctx.setLineDash([12, 8]);
   for (const lineY of grid.lineYPositions) {
@@ -137,8 +176,8 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
     ctx.stroke();
   }
 
-  // Safe zone boundaries — faint orange
-  ctx.strokeStyle = 'rgba(255, 160, 0, 0.15)';
+  // Safe zone boundaries — orange
+  ctx.strokeStyle = 'rgba(255, 160, 0, 0.25)';
   ctx.lineWidth = 1;
   ctx.setLineDash([4, 6]);
   for (let r = 0; r < grid.rowCount; r++) {
@@ -155,7 +194,7 @@ function drawGridOverlay(ctx: CanvasRenderingContext2D, grid: NotebookGrid) {
   }
 
   // Row baselines — green dashed
-  ctx.strokeStyle = 'rgba(0, 200, 80, 0.3)';
+  ctx.strokeStyle = 'rgba(0, 200, 80, 0.35)';
   ctx.setLineDash([6, 10]);
   for (let r = 0; r < grid.rowCount; r++) {
     const by = grid.rowBaseline(r);
@@ -184,8 +223,8 @@ export async function renderPageAsync(
   settings: RenderSettings,
   pageIndex: number
 ): Promise<HTMLCanvasElement> {
-  const templateImg = settings.paperStyle === 'template' ? await getTemplateImage() : null;
-  return renderPage(page, settings, pageIndex, templateImg, false);
+  const templateCanvas = settings.paperStyle === 'template' ? await getTemplateImage() : null;
+  return renderPage(page, settings, pageIndex, templateCanvas, false);
 }
 
 export async function renderPagePreviewAsync(
@@ -193,15 +232,15 @@ export async function renderPagePreviewAsync(
   settings: RenderSettings,
   pageIndex: number
 ): Promise<HTMLCanvasElement> {
-  const templateImg = settings.paperStyle === 'template' ? await getTemplateImage() : null;
-  return renderPage(page, settings, pageIndex, templateImg, settings.showGridOverlay);
+  const templateCanvas = settings.paperStyle === 'template' ? await getTemplateImage() : null;
+  return renderPage(page, settings, pageIndex, templateCanvas, settings.showGridOverlay);
 }
 
 export function renderPage(
   page: LayoutPage,
   settings: RenderSettings,
   pageIndex: number,
-  templateImg: HTMLImageElement | null = null,
+  templateCanvas: HTMLCanvasElement | null = null,
   drawOverlay: boolean = false
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -211,7 +250,7 @@ export function renderPage(
   const fontFamily = FONT_MAP[settings.handwritingStyle] || 'Caveat';
   const grid = page.grid;
 
-  drawPageBackground(ctx, settings, templateImg);
+  drawPageBackground(ctx, settings, templateCanvas);
 
   const neatFactor = Math.min(settings.messiness, 1.0);
   const random = createSeededRandom(pageIndex * 7919 + 42);
@@ -228,6 +267,7 @@ export function renderPage(
     applyScanFilter(canvas, ctx, random, settings.scanIntensity ?? 'medium');
   }
 
+  // Grid overlay is ONLY for preview, never for export
   if (drawOverlay) {
     drawGridOverlay(ctx, grid);
   }
@@ -250,11 +290,10 @@ function renderTextLineSafe(
   const sb = grid.safeBottom(rowIdx);
   const sh = sb - st;
 
-  // Get fitted font size for the dominant style (non-bold, non-italic body)
+  // Get fitted font size for the dominant style
   const fitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
 
-  // Compute baseline: position so ascent starts at safeTop
-  // baseline = safeTop + ascent
+  // Baseline = safeTop + ascent (guarantees no overlap)
   const baselineY = Math.round(st + fitted.ascent);
 
   ctx.fillStyle = '#1a1a2e';
@@ -279,28 +318,26 @@ function renderTextLineSafe(
 
     // Get per-word fitted size (bold/italic may differ)
     const wordFitted = getFittedSize(item.fontSize, fontFamily, word.bold, word.italic, sh);
-    const wordFontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${wordFitted.fontSize}px "${fontFamily}"`;
-
-    // Self-check: verify this word's metrics fit in safe zone
-    const wordMetrics = measureFontMetrics(wordFontStr);
     let finalFontSize = wordFitted.fontSize;
-    let finalAscent = wordMetrics.ascent;
+    let finalAscent = wordFitted.ascent;
 
-    // If still overflowing (shouldn't happen but safety net), shrink more
-    if (wordMetrics.totalHeight > sh) {
+    // Safety check: verify this word fits
+    const wordFontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`;
+    const wordMetrics = measureFontMetrics(wordFontStr);
+
+    // If baseline + descent exceeds safeBottom, shrink further
+    const testBaseline = Math.round(st + wordMetrics.ascent);
+    if (testBaseline + wordMetrics.descent > sb) {
       const scale = sh / wordMetrics.totalHeight;
       finalFontSize = Math.floor(finalFontSize * scale);
       const recheck = measureFontMetrics(`${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`);
       finalAscent = recheck.ascent;
     }
 
-    // Compute per-word baseline using its own ascent
     const wordBaseline = Math.round(st + finalAscent);
-
     const xJitter = (random() - 0.5) * 0.6 * messiness;
 
     ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`;
-
     ctx.save();
     ctx.translate(x + xJitter, wordBaseline);
     ctx.fillText(word.text, 0, 0);
@@ -335,7 +372,6 @@ function renderTable(
 
   for (const row of item.rows) {
     for (const cell of row.cells) {
-      // Use safe zone logic inside cells too
       const cellSafeHeight = Math.max(20, grid.safeHeight);
       const fitted = getFittedSize(baseFontSize, fontFamily, false, false, cellSafeHeight);
       const lineSpacingInCell = Math.round(fitted.fontSize * 1.4);
