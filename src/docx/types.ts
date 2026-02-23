@@ -132,22 +132,24 @@ export interface LayoutPage {
 export const PAGE_WIDTH  = 2480;
 export const PAGE_HEIGHT = 3508;
 
-// ── Template notebook grid (measured from page.docx template image) ─────────
-// The template image is 794 × 1123 px (standard A4 at 96 dpi preview).
-// Ruled lines start at y ≈ 88px in the preview image.
-// Line spacing ≈ 26px in preview image.
-// Scale factor to canvas: 3508 / 1123 ≈ 3.1238
-// First line at canvas: 88 * 3.1238 ≈ 275 px  → rounded to 280
-// Spacing at canvas:    26 * 3.1238 ≈  81 px  → rounded to 81
-// Red margin line at preview x ≈ 107px → canvas: 107 * (2480/794) ≈ 334 px
-//
-// We use these as the definitive constants for the template grid.
-export const TEMPLATE_LINE_SPACING  = 81;   // px between consecutive ruled lines
-export const TEMPLATE_FIRST_LINE_Y  = 280;  // Y of the first ruled line
-export const TEMPLATE_LAST_LINE_Y   = PAGE_HEIGHT - 40; // approximate
-export const TEMPLATE_MARGIN_LINE_X = 334;  // X of the red vertical margin line
-export const TEMPLATE_TEXT_START_X  = TEMPLATE_MARGIN_LINE_X + 24; // 20px safe gap
-export const TEMPLATE_TEXT_END_X    = PAGE_WIDTH - 140;            // right margin
+// ── Template notebook grid (measured from notebook-template.jpg: 1131×1600) ──
+// Scale factors: x = 2480/1131 ≈ 2.1927, y = 3508/1600 ≈ 2.1925
+// Line positions measured from actual image pixel analysis.
+// Average spacing ≈ 84 canvas px, but exact positions are used to avoid drift.
+// Red margin line at img x≈142 → canvas x≈311
+export const TEMPLATE_LINE_POSITIONS: number[] = [
+  346, 432, 515, 599, 684, 767, 851, 934,
+  1020, 1103, 1186, 1269, 1355, 1438, 1522, 1607,
+  1690, 1774, 1857, 1943, 2026, 2109, 2195, 2278,
+  2361, 2445, 2530, 2613, 2697, 2780, 2866, 2949,
+  3032, 3118, 3201, 3284, 3368, 3453,
+];
+export const TEMPLATE_LINE_SPACING  = 84;
+export const TEMPLATE_FIRST_LINE_Y  = 346;
+export const TEMPLATE_LAST_LINE_Y   = PAGE_HEIGHT - 40;
+export const TEMPLATE_MARGIN_LINE_X = 318;
+export const TEMPLATE_TEXT_START_X  = TEMPLATE_MARGIN_LINE_X + 24;
+export const TEMPLATE_TEXT_END_X    = PAGE_WIDTH - 140;
 
 // ── Ruled paper grid (procedurally generated) ───────────────────────────────
 export const RULED_LINE_SPACING  = 84;
@@ -196,63 +198,63 @@ export const FONT_PREVIEW: Record<number, string> = {
 // ── Grid builder ─────────────────────────────────────────────────────────────
 export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
   let lineSpacing: number;
-  let firstLineY: number;
   let marginLineX: number;
   let textStartX: number;
   let textEndX: number;
+  let lineYPositions: number[];
 
   if (settings.paperStyle === 'template') {
     lineSpacing  = TEMPLATE_LINE_SPACING;
-    firstLineY   = TEMPLATE_FIRST_LINE_Y;
     marginLineX  = TEMPLATE_MARGIN_LINE_X;
     textStartX   = TEMPLATE_TEXT_START_X;
     textEndX     = TEMPLATE_TEXT_END_X;
+    lineYPositions = [...TEMPLATE_LINE_POSITIONS];
   } else if (settings.paperStyle === 'ruled') {
     lineSpacing  = RULED_LINE_SPACING;
-    firstLineY   = RULED_FIRST_LINE_Y;
     marginLineX  = RULED_MARGIN_LINE_X;
     textStartX   = RULED_TEXT_START_X;
     textEndX     = RULED_TEXT_END_X;
+    lineYPositions = [];
+    for (let y = RULED_FIRST_LINE_Y; y < PAGE_HEIGHT - 20; y += lineSpacing) {
+      lineYPositions.push(y);
+    }
   } else if (settings.notebookImage) {
     lineSpacing  = settings.notebookLineSpacing ?? TEMPLATE_LINE_SPACING;
-    firstLineY   = settings.notebookFirstLineY  ?? TEMPLATE_FIRST_LINE_Y;
+    const firstLineY = settings.notebookFirstLineY ?? TEMPLATE_FIRST_LINE_Y;
     marginLineX  = TEMPLATE_MARGIN_LINE_X;
     textStartX   = marginLineX + 24;
     textEndX     = PAGE_WIDTH - 140;
+    lineYPositions = [];
+    for (let y = firstLineY; y < PAGE_HEIGHT - 20; y += lineSpacing) {
+      lineYPositions.push(y);
+    }
   } else {
-    // Blank paper — virtual grid, no visible lines
     lineSpacing  = RULED_LINE_SPACING;
-    firstLineY   = RULED_FIRST_LINE_Y;
     marginLineX  = RULED_MARGIN_LINE_X;
     textStartX   = RULED_TEXT_START_X;
     textEndX     = RULED_TEXT_END_X;
-  }
-
-  const lineYPositions: number[] = [];
-  for (let y = firstLineY; y < PAGE_HEIGHT - 20; y += lineSpacing) {
-    lineYPositions.push(y);
+    lineYPositions = [];
+    for (let y = RULED_FIRST_LINE_Y; y < PAGE_HEIGHT - 20; y += lineSpacing) {
+      lineYPositions.push(y);
+    }
   }
 
   const rowCount = Math.max(lineYPositions.length - 1, 0);
   const safeHeight = lineSpacing - SAFE_ZONE_INSET * 2;
-  // In ruled/template mode, ignore baselineOffsetPx — alignment is strict safeTop+ascent
   const isRuled = settings.paperStyle === 'ruled' || settings.paperStyle === 'template';
   const baselineOffset = isRuled ? 0 : (settings.baselineOffsetPx ?? 2);
 
   const safeTop = (rowIndex: number): number => {
-    const topLine = lineYPositions[rowIndex] ?? firstLineY + rowIndex * lineSpacing;
+    const topLine = lineYPositions[rowIndex] ?? lineYPositions[lineYPositions.length - 1] + lineSpacing;
     return topLine + SAFE_ZONE_INSET;
   };
 
   const safeBottom = (rowIndex: number): number => {
-    const bottomLine = lineYPositions[rowIndex + 1] ?? (lineYPositions[rowIndex] ?? firstLineY + rowIndex * lineSpacing) + lineSpacing;
+    const bottomLine = lineYPositions[rowIndex + 1]
+      ?? (lineYPositions[rowIndex] ?? lineYPositions[lineYPositions.length - 1] + lineSpacing) + lineSpacing;
     return bottomLine - SAFE_ZONE_INSET;
   };
 
-  /**
-   * Baseline Y for row — in ruled modes this is strictly safeTop + ascent (computed by renderer).
-   * This default uses 65% as a rough estimate; the renderer overrides with font metrics.
-   */
   const rowBaseline = (rowIndex: number): number => {
     const st = safeTop(rowIndex);
     const sb = safeBottom(rowIndex);
