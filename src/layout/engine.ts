@@ -6,11 +6,67 @@ import {
 } from '../docx/types';
 import { loadHandwritingFonts, isFontAvailable } from '../lib/fontLoader';
 
-// Shared off-screen measurement canvas
 const measureCanvas = document.createElement('canvas');
 measureCanvas.width = 4;
 measureCanvas.height = 4;
 const measureCtx = measureCanvas.getContext('2d')!;
+
+interface FontMetrics {
+  ascent: number;
+  descent: number;
+  totalHeight: number;
+}
+
+const _metricsCache = new Map<string, FontMetrics>();
+
+function measureFontMetrics(fontString: string): FontMetrics {
+  const cached = _metricsCache.get(fontString);
+  if (cached) return cached;
+  measureCtx.font = fontString;
+  const m = measureCtx.measureText('Aygjpqy|');
+  const result: FontMetrics = {
+    ascent: m.actualBoundingBoxAscent,
+    descent: m.actualBoundingBoxDescent,
+    totalHeight: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
+  };
+  _metricsCache.set(fontString, result);
+  return result;
+}
+
+function fitFontSize(
+  baseFontSize: number,
+  fontFamily: string,
+  bold: boolean,
+  italic: boolean,
+  safeHeight: number
+): number {
+  let fs = baseFontSize;
+  const minFs = Math.max(20, baseFontSize * 0.5);
+  for (let i = 0; i < 15; i++) {
+    const fontStr = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fs}px "${fontFamily}"`;
+    const m = measureFontMetrics(fontStr);
+    if (m.totalHeight <= safeHeight) return fs;
+    fs = Math.max(minFs, fs - 2);
+  }
+  return fs;
+}
+
+const _fittedCache = new Map<string, number>();
+
+function getFittedFontSize(
+  baseFontSize: number,
+  fontFamily: string,
+  bold: boolean,
+  italic: boolean,
+  safeHeight: number
+): number {
+  const key = `${baseFontSize}|${fontFamily}|${bold}|${italic}|${safeHeight}`;
+  const cached = _fittedCache.get(key);
+  if (cached !== undefined) return cached;
+  const result = fitFontSize(baseFontSize, fontFamily, bold, italic, safeHeight);
+  _fittedCache.set(key, result);
+  return result;
+}
 
 function measureWord(
   text: string,
@@ -28,7 +84,8 @@ function wrapToLines(
   maxWidth: number,
   fontSize: number,
   fontFamily: string,
-  forceBold: boolean
+  forceBold: boolean,
+  safeHeight?: number
 ): LayoutWord[][] {
   const allWords: LayoutWord[] = [];
 
@@ -45,11 +102,15 @@ function wrapToLines(
 
   if (allWords.length === 0) return [];
 
+  const effectiveFontSize = safeHeight
+    ? getFittedFontSize(fontSize, fontFamily, forceBold, false, safeHeight)
+    : fontSize;
+
   const lines: LayoutWord[][] = [];
   let currentLine: LayoutWord[] = [];
   let currentWidth = 0;
 
-  measureCtx.font = `${forceBold ? 'bold ' : ''}${fontSize}px "${fontFamily}"`;
+  measureCtx.font = `${forceBold ? 'bold ' : ''}${effectiveFontSize}px "${fontFamily}"`;
   const spaceWidth = measureCtx.measureText(' ').width;
 
   for (const word of allWords) {
@@ -60,7 +121,10 @@ function wrapToLines(
       continue;
     }
 
-    const wordWidth = measureWord(word.text, fontSize, fontFamily, word.bold, word.italic);
+    const wordFontSize = safeHeight
+      ? getFittedFontSize(fontSize, fontFamily, word.bold || forceBold, word.italic, safeHeight)
+      : fontSize;
+    const wordWidth = measureWord(word.text, wordFontSize, fontFamily, word.bold || forceBold, word.italic);
     const needed = currentLine.length > 0 ? spaceWidth + wordWidth : wordWidth;
 
     if (currentWidth + needed > maxWidth && currentLine.length > 0) {
@@ -111,8 +175,6 @@ export async function layoutPages(
   // Current row index (0-based) within the notebook grid
   let rowIndex = 0;
 
-  function currentGrid() { return grid; }
-
   function newPage() {
     pages.push({ items, grid });
     items = [];
@@ -152,7 +214,7 @@ export async function layoutPages(
       // Space before heading = skip 1 row (paragraph gap)
       advanceRows(1);
 
-      const lines = wrapToLines(block.runs, contentWidth, fontSize, fontFamily, true);
+      const lines = wrapToLines(block.runs, contentWidth, fontSize, fontFamily, true, grid.safeHeight);
       for (const line of lines) {
         ensureRows(rowsPerLine);
         const baselineY = grid.rowBaseline(rowIndex + (rowsPerLine === 2 ? 1 : 0));
@@ -173,7 +235,7 @@ export async function layoutPages(
 
     // ── Paragraph ───────────────────────────────────────────────────────────
     if (block.type === 'paragraph') {
-      const lines = wrapToLines(block.runs, contentWidth, BODY_FONT_SIZE, fontFamily, false);
+      const lines = wrapToLines(block.runs, contentWidth, BODY_FONT_SIZE, fontFamily, false, grid.safeHeight);
       for (const line of lines) {
         ensureRows(1);
         items.push({
@@ -186,7 +248,6 @@ export async function layoutPages(
         } as TextLineItem);
         advanceRows(1);
       }
-      // Paragraph gap: skip 1 row
       advanceRows(1);
       continue;
     }
@@ -198,7 +259,7 @@ export async function layoutPages(
       const bulletColWidth = 80;
       const availWidth = contentWidth - indent - bulletColWidth;
       const prefix = block.listType === 'numbered' ? `${block.listIndex}. ` : '• ';
-      const lines = wrapToLines(block.runs, Math.max(availWidth, 100), BODY_FONT_SIZE, fontFamily, false);
+      const lines = wrapToLines(block.runs, Math.max(availWidth, 100), BODY_FONT_SIZE, fontFamily, false, grid.safeHeight);
 
       for (let i = 0; i < lines.length; i++) {
         ensureRows(1);
@@ -279,7 +340,8 @@ function layoutTable(
         Math.max(contentWidth, 50),
         fontSize,
         fontFamily,
-        false
+        false,
+        grid.safeHeight
       );
       maxTextRows = Math.max(maxTextRows, lines.length);
     }
@@ -302,7 +364,8 @@ function layoutTable(
         Math.max(contentWidth, 50),
         fontSize,
         fontFamily,
-        false
+        false,
+        grid.safeHeight
       );
       cells.push({ x: cellX, y: rowY, width: colWidth, height: rowHeight, lines });
     }

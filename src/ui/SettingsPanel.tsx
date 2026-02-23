@@ -88,7 +88,7 @@ export default function SettingsPanel({ settings, onChange }: SettingsPanelProps
       <div>
         <Label className="text-sm font-semibold text-foreground mb-3 block">Handwriting Style</Label>
         <div className="grid grid-cols-1 gap-2">
-          {[1, 2, 3, 4, 5].map((style) => (
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((style) => (
             <button
               key={style}
               onClick={() => onChange({ ...settings, handwritingStyle: style })}

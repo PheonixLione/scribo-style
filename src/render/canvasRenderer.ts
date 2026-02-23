@@ -250,43 +250,37 @@ function renderTextLineSafe(
   const sb = grid.safeBottom(rowIdx);
   const sh = sb - st;
 
-  // Get fitted font size for the dominant style (non-bold, non-italic body)
   const fitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
-
-  // Compute baseline: position so ascent starts at safeTop
-  // baseline = safeTop + ascent
   const baselineY = Math.round(st + fitted.ascent);
 
-  ctx.fillStyle = '#1a1a2e';
+  const baseInkR = 26, baseInkG = 26, baseInkB = 46;
 
-  // Render prefix (bullet/number)
   if (item.prefix && item.prefixX !== undefined) {
     const prefixFitted = getFittedSize(item.fontSize, fontFamily, false, false, sh);
     ctx.font = `${prefixFitted.fontSize}px "${fontFamily}"`;
+    ctx.fillStyle = `rgb(${baseInkR},${baseInkG},${baseInkB})`;
     ctx.save();
     ctx.translate(item.prefixX, baselineY);
     ctx.fillText(item.prefix, 0, 0);
     ctx.restore();
   }
 
-  // Measure space width at fitted size
   ctx.font = `${fitted.fontSize}px "${fontFamily}"`;
   const spaceWidth = ctx.measureText(' ').width;
   let x = item.x;
 
+  const baseHumanFactor = 0.3 + messiness * 0.7;
+
   for (const word of item.words) {
     if (!word.text || word.text.trim() === '') continue;
 
-    // Get per-word fitted size (bold/italic may differ)
     const wordFitted = getFittedSize(item.fontSize, fontFamily, word.bold, word.italic, sh);
     const wordFontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${wordFitted.fontSize}px "${fontFamily}"`;
 
-    // Self-check: verify this word's metrics fit in safe zone
     const wordMetrics = measureFontMetrics(wordFontStr);
     let finalFontSize = wordFitted.fontSize;
     let finalAscent = wordMetrics.ascent;
 
-    // If still overflowing (shouldn't happen but safety net), shrink more
     if (wordMetrics.totalHeight > sh) {
       const scale = sh / wordMetrics.totalHeight;
       finalFontSize = Math.floor(finalFontSize * scale);
@@ -294,19 +288,44 @@ function renderTextLineSafe(
       finalAscent = recheck.ascent;
     }
 
-    // Compute per-word baseline using its own ascent
-    const wordBaseline = Math.round(st + finalAscent);
+    const sizeJitter = Math.round((random() - 0.5) * 2 * baseHumanFactor);
+    const jitteredSize = Math.max(finalFontSize - 2, Math.min(finalFontSize + 2, finalFontSize + sizeJitter));
 
-    const xJitter = (random() - 0.5) * 0.6 * messiness;
+    const jitteredFontStr = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${jitteredSize}px "${fontFamily}"`;
+    const jitteredMetrics = measureFontMetrics(jitteredFontStr);
 
-    ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${finalFontSize}px "${fontFamily}"`;
+    let useFontSize = jitteredSize;
+    let useAscent = jitteredMetrics.ascent;
+    if (jitteredMetrics.totalHeight > sh) {
+      useFontSize = finalFontSize;
+      useAscent = finalAscent;
+    }
+
+    const wordBaseline = Math.round(st + useAscent);
+
+    const xJitter = (random() - 0.5) * 1.2 * baseHumanFactor;
+    const yJitter = (random() - 0.5) * 1.6 * baseHumanFactor;
+    const rotation = (random() - 0.5) * 0.012 * baseHumanFactor;
+
+    const inkVariation = Math.round((random() - 0.5) * 12 * baseHumanFactor);
+    const r = Math.max(0, Math.min(255, baseInkR + inkVariation));
+    const g = Math.max(0, Math.min(255, baseInkG + inkVariation));
+    const b = Math.max(0, Math.min(255, baseInkB + inkVariation + Math.round(random() * 4)));
+
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${useFontSize}px "${fontFamily}"`;
 
     ctx.save();
-    ctx.translate(x + xJitter, wordBaseline);
+    ctx.translate(x + xJitter, wordBaseline + yJitter);
+    if (Math.abs(rotation) > 0.001) {
+      ctx.rotate(rotation);
+    }
     ctx.fillText(word.text, 0, 0);
     ctx.restore();
 
-    x += ctx.measureText(word.text).width + spaceWidth;
+    const wordWidth = ctx.measureText(word.text).width;
+    const spaceJitter = (random() - 0.5) * 1.5 * baseHumanFactor;
+    x += wordWidth + spaceWidth + spaceJitter;
   }
 }
 
@@ -320,6 +339,7 @@ function renderTable(
 ) {
   const baseFontSize = Math.round(BODY_FONT_SIZE * 0.85);
   const cellPadding = 18;
+  const baseHumanFactor = 0.3 + messiness * 0.7;
 
   ctx.strokeStyle = '#3a3a4a';
   ctx.lineWidth = 2.5;
@@ -331,11 +351,10 @@ function renderTable(
     }
   }
 
-  ctx.fillStyle = '#1a1a2e';
+  const baseInkR = 26, baseInkG = 26, baseInkB = 46;
 
   for (const row of item.rows) {
     for (const cell of row.cells) {
-      // Use safe zone logic inside cells too
       const cellSafeHeight = Math.max(20, grid.safeHeight);
       const fitted = getFittedSize(baseFontSize, fontFamily, false, false, cellSafeHeight);
       const lineSpacingInCell = Math.round(fitted.fontSize * 1.4);
@@ -345,11 +364,15 @@ function renderTable(
         let textX = cell.x + cellPadding;
         for (const word of line) {
           if (!word.text.trim()) continue;
-          const jX = (random() - 0.5) * 0.4 * messiness;
+          const jX = (random() - 0.5) * 0.8 * baseHumanFactor;
+          const jY = (random() - 0.5) * 0.8 * baseHumanFactor;
           const wf = getFittedSize(baseFontSize, fontFamily, word.bold, word.italic, cellSafeHeight);
+
+          const inkVar = Math.round((random() - 0.5) * 10 * baseHumanFactor);
+          ctx.fillStyle = `rgb(${Math.max(0, baseInkR + inkVar)},${Math.max(0, baseInkG + inkVar)},${Math.max(0, baseInkB + inkVar)})`;
           ctx.font = `${word.italic ? 'italic ' : ''}${word.bold ? 'bold ' : ''}${wf.fontSize}px "${fontFamily}"`;
           ctx.save();
-          ctx.translate(textX + jX, textY);
+          ctx.translate(textX + jX, textY + jY);
           ctx.fillText(word.text, 0, 0);
           ctx.restore();
           textX += ctx.measureText(word.text).width + 7;

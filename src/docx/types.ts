@@ -177,6 +177,9 @@ export const FONT_MAP: Record<number, string> = {
   3: 'Kalam',
   4: 'Gloria Hallelujah',
   5: 'Indie Flower',
+  6: 'Architects Daughter',
+  7: 'Shadows Into Light',
+  8: 'Homemade Apple',
 };
 
 export const FONT_LABELS: Record<number, string> = {
@@ -185,6 +188,9 @@ export const FONT_LABELS: Record<number, string> = {
   3: 'Natural',
   4: 'Expressive',
   5: 'Playful',
+  6: 'Architect',
+  7: 'Soft Pen',
+  8: 'Ballpoint',
 };
 
 export const FONT_PREVIEW: Record<number, string> = {
@@ -193,6 +199,9 @@ export const FONT_PREVIEW: Record<number, string> = {
   3: 'The quick brown fox',
   4: 'The quick brown fox',
   5: 'The quick brown fox',
+  6: 'The quick brown fox',
+  7: 'The quick brown fox',
+  8: 'The quick brown fox',
 };
 
 // ── Grid builder ─────────────────────────────────────────────────────────────
