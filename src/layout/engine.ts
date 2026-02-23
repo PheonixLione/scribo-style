@@ -4,7 +4,6 @@ import {
   PAGE_HEIGHT, BODY_FONT_SIZE, HEADING_SIZES,
   FONT_MAP, NotebookGrid, RenderSettings, buildNotebookGrid,
 } from '../docx/types';
-
 import { loadHandwritingFonts, isFontAvailable } from '../lib/fontLoader';
 
 // Shared off-screen measurement canvas

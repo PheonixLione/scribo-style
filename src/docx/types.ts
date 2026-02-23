@@ -35,31 +35,28 @@ export interface ParseResult {
 }
 
 // ── Notebook Row Grid ───────────────────────────────────────────────────────
+export const SAFE_ZONE_INSET = 10; // px inset from each ruled line (10px at 300 DPI)
 
 export interface NotebookGrid {
-  /** Y positions of every ruled line */
+  /** Y positions of every ruled line (top of line) */
   lineYPositions: number[];
-  /** Average gap between two consecutive lines in px */
+  /** Gap between two consecutive lines in px */
   lineSpacing: number;
   /** X position of the red margin line */
   marginLineX: number;
-  /** Safe text start X */
+  /** Safe text start X (marginLineX + safeGap) */
   textStartX: number;
   /** Safe text end X */
   textEndX: number;
-  /** Total usable writing rows (gaps between lines) */
+  /** Total usable notebook rows (lineYPositions.length - 1) */
   rowCount: number;
-  /** Safe inset px inside each gap */
-  safeInset: number;
-  /** safeTop for a given row index */
-  safeTop: (rowIndex: number) => number;
-  /** safeBottom for a given row index */
-  safeBottom: (rowIndex: number) => number;
-  /** safeHeight for a given row index */
-  safeHeightForRow: (rowIndex: number) => number;
-  /** Rough baseline Y — renderer overrides with font metrics */
+  /** Baseline Y for a given row index (0-based) — computed from font metrics */
   rowBaseline: (rowIndex: number) => number;
-  /** Legacy compat — average safe height */
+  /** Top of safe zone for row */
+  safeTop: (rowIndex: number) => number;
+  /** Bottom of safe zone for row */
+  safeBottom: (rowIndex: number) => number;
+  /** Usable height inside safe zone */
   safeHeight: number;
 }
 
@@ -70,13 +67,13 @@ export interface RenderSettings {
   scanLook: boolean;
   scanIntensity?: 'low' | 'medium' | 'high';
   showGridOverlay: boolean;
-  /** Baseline offset calibration in px — only used for blank paper */
+  /** Baseline offset calibration in px (-4 to +4) */
   baselineOffsetPx?: number;
-  /** Custom notebook image uploaded by the user */
+  /** Custom notebook image uploaded by the user, stretched to A4 */
   notebookImage?: HTMLImageElement | null;
-  /** Detected line spacing for custom image */
+  /** Detected (or user-confirmed) line spacing in canvas px for the custom image */
   notebookLineSpacing?: number;
-  /** Y offset of first ruled line in custom image */
+  /** Y offset of first ruled line in custom image (canvas px) */
   notebookFirstLineY?: number;
 }
 
@@ -135,62 +132,40 @@ export interface LayoutPage {
 export const PAGE_WIDTH  = 2480;
 export const PAGE_HEIGHT = 3508;
 
-// ══════════════════════════════════════════════════════════════════════════════
-// EXPLICIT RULED LINE MAP for "Ruled Notebook – Classic"
-// These Y positions are the ONLY source of truth. No laneHeight math.
-// ══════════════════════════════════════════════════════════════════════════════
-export const TEMPLATE_RULED_LINES_Y: number[] = [
-  349.43, 433.361, 517.293, 601.225, 685.156, 769.088, 853.02, 936.951,
-  1020.883, 1104.814, 1188.746, 1272.678, 1356.609, 1440.541, 1524.473,
-  1608.404, 1692.336, 1776.268, 1860.199, 1944.131, 2028.062, 2111.994,
-  2195.926, 2279.857, 2363.789, 2447.721, 2531.652, 2615.584, 2697.803,
-  2783.447, 2865.666, 2949.598, 3035.242, 3117.461, 3201.393, 3285.324,
-];
+// ── Template notebook grid (measured from page.docx template image) ─────────
+// The template image is 794 × 1123 px (standard A4 at 96 dpi preview).
+// Ruled lines start at y ≈ 88px in the preview image.
+// Line spacing ≈ 26px in preview image.
+// Scale factor to canvas: 3508 / 1123 ≈ 3.1238
+// First line at canvas: 88 * 3.1238 ≈ 275 px  → rounded to 280
+// Spacing at canvas:    26 * 3.1238 ≈  81 px  → rounded to 81
+// Red margin line at preview x ≈ 107px → canvas: 107 * (2480/794) ≈ 334 px
+//
+// We use these as the definitive constants for the template grid.
+export const TEMPLATE_LINE_SPACING  = 81;   // px between consecutive ruled lines
+export const TEMPLATE_FIRST_LINE_Y  = 280;  // Y of the first ruled line
+export const TEMPLATE_LAST_LINE_Y   = PAGE_HEIGHT - 40; // approximate
+export const TEMPLATE_MARGIN_LINE_X = 334;  // X of the red vertical margin line
+export const TEMPLATE_TEXT_START_X  = TEMPLATE_MARGIN_LINE_X + 24; // 20px safe gap
+export const TEMPLATE_TEXT_END_X    = PAGE_WIDTH - 140;            // right margin
 
-export const TEMPLATE_LEFT_MARGIN_X  = 312;
-export const TEMPLATE_SAFE_INSET     = 16;
-export const TEMPLATE_LEFT_PADDING   = 24;
-export const TEMPLATE_RIGHT_BOUNDARY = 2390;
-export const TEMPLATE_USABLE_BOTTOM  = PAGE_HEIGHT - 160; // 3348
+// ── Ruled paper grid (procedurally generated) ───────────────────────────────
+export const RULED_LINE_SPACING  = 84;
+export const RULED_FIRST_LINE_Y  = 240;
+export const RULED_MARGIN_LINE_X = 340;
+export const RULED_TEXT_START_X  = RULED_MARGIN_LINE_X + 24;
+export const RULED_TEXT_END_X    = PAGE_WIDTH - 140;
 
-export const TEMPLATE_TEXT_START_X = TEMPLATE_LEFT_MARGIN_X + TEMPLATE_LEFT_PADDING; // 336
-export const TEMPLATE_TEXT_END_X   = TEMPLATE_RIGHT_BOUNDARY;                        // 2390
-
-// Compute usable row count: only gaps where gapBottom <= usableBottomY
-function computeTemplateRowCount(): number {
-  let count = 0;
-  for (let i = 0; i < TEMPLATE_RULED_LINES_Y.length - 1; i++) {
-    if (TEMPLATE_RULED_LINES_Y[i + 1] <= TEMPLATE_USABLE_BOTTOM) {
-      count++;
-    } else {
-      break;
-    }
-  }
-  return count;
-}
-export const TEMPLATE_ROW_COUNT = computeTemplateRowCount();
-
-// ── Ruled paper grid (procedurally generated, same lane system) ─────────────
-export const RULED_LANE_START_Y   = 240;
-export const RULED_LANE_HEIGHT    = 84;
-export const RULED_SAFE_INSET     = 16;
-export const RULED_MARGIN_LINE_X  = 340;
-export const RULED_LEFT_PADDING   = 24;
-export const RULED_RIGHT_BOUNDARY = PAGE_WIDTH - 90;
-export const RULED_TEXT_START_X   = RULED_MARGIN_LINE_X + RULED_LEFT_PADDING;
-export const RULED_TEXT_END_X     = RULED_RIGHT_BOUNDARY;
-export const RULED_USABLE_BOTTOM  = PAGE_HEIGHT - 160;
-export const RULED_SAFE_HEIGHT    = RULED_LANE_HEIGHT - RULED_SAFE_INSET * 2;
-export const RULED_ROW_COUNT      = Math.floor(
-  (RULED_USABLE_BOTTOM - RULED_LANE_START_Y) / RULED_LANE_HEIGHT
-);
-
-// ── Body font ───────────────────────────────────────────────────────────────
+// ── Body font (fits nicely inside notebook rows) ────────────────────────────
+// Font size is chosen so the ascender+descender fits inside one row gap.
+// Template row gap = 81 px. A font-size of ~52 px (≈13pt @ 300dpi) leaves
+// ≈14px clear above and below — comfortably between the lines.
 export const BODY_FONT_SIZE    = 52;
-export const LINE_HEIGHT_FACTOR = 1.0;
-export const BODY_LINE_HEIGHT  = BODY_FONT_SIZE;
+export const LINE_HEIGHT_FACTOR = 1.0;  // layout always uses one grid row per line
+export const BODY_LINE_HEIGHT  = BODY_FONT_SIZE; // kept for compat
 
 // ── Heading geometry ─────────────────────────────────────────────────────────
+// Headings occupy more rows to fit their larger font size.
 export const HEADING_SIZES: Record<number, number> = { 1: 72, 2: 62, 3: 56 };
 
 // ── Font maps ────────────────────────────────────────────────────────────────
@@ -218,160 +193,71 @@ export const FONT_PREVIEW: Record<number, string> = {
   5: 'The quick brown fox',
 };
 
-// ── Grid builders ────────────────────────────────────────────────────────────
+// ── Grid builder ─────────────────────────────────────────────────────────────
+export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
+  let lineSpacing: number;
+  let firstLineY: number;
+  let marginLineX: number;
+  let textStartX: number;
+  let textEndX: number;
 
-/**
- * Build a grid from an explicit array of ruled line Y positions.
- * Each "row" is the gap between ruledLinesY[k] and ruledLinesY[k+1].
- */
-function buildExplicitLineGrid(
-  ruledLinesY: number[],
-  safeInset: number,
-  marginLineX: number,
-  textStartX: number,
-  textEndX: number,
-  usableBottomY: number,
-): NotebookGrid {
-  // Only include rows where gapBottom <= usableBottomY
-  let rowCount = 0;
-  for (let i = 0; i < ruledLinesY.length - 1; i++) {
-    if (ruledLinesY[i + 1] <= usableBottomY) rowCount++;
-    else break;
+  if (settings.paperStyle === 'template') {
+    lineSpacing  = TEMPLATE_LINE_SPACING;
+    firstLineY   = TEMPLATE_FIRST_LINE_Y;
+    marginLineX  = TEMPLATE_MARGIN_LINE_X;
+    textStartX   = TEMPLATE_TEXT_START_X;
+    textEndX     = TEMPLATE_TEXT_END_X;
+  } else if (settings.paperStyle === 'ruled') {
+    lineSpacing  = RULED_LINE_SPACING;
+    firstLineY   = RULED_FIRST_LINE_Y;
+    marginLineX  = RULED_MARGIN_LINE_X;
+    textStartX   = RULED_TEXT_START_X;
+    textEndX     = RULED_TEXT_END_X;
+  } else if (settings.notebookImage) {
+    lineSpacing  = settings.notebookLineSpacing ?? TEMPLATE_LINE_SPACING;
+    firstLineY   = settings.notebookFirstLineY  ?? TEMPLATE_FIRST_LINE_Y;
+    marginLineX  = TEMPLATE_MARGIN_LINE_X;
+    textStartX   = marginLineX + 24;
+    textEndX     = PAGE_WIDTH - 140;
+  } else {
+    // Blank paper — virtual grid, no visible lines
+    lineSpacing  = RULED_LINE_SPACING;
+    firstLineY   = RULED_FIRST_LINE_Y;
+    marginLineX  = RULED_MARGIN_LINE_X;
+    textStartX   = RULED_TEXT_START_X;
+    textEndX     = RULED_TEXT_END_X;
   }
-
-  const safeTop = (rowIndex: number): number => {
-    return ruledLinesY[rowIndex] + safeInset;
-  };
-
-  const safeBottom = (rowIndex: number): number => {
-    return ruledLinesY[rowIndex + 1] - safeInset;
-  };
-
-  const safeHeightForRow = (rowIndex: number): number => {
-    return safeBottom(rowIndex) - safeTop(rowIndex);
-  };
-
-  const rowBaseline = (rowIndex: number): number => {
-    const st = safeTop(rowIndex);
-    const sb = safeBottom(rowIndex);
-    return Math.round(st + (sb - st) * 0.65);
-  };
-
-  // Average line spacing for compat
-  const avgSpacing = ruledLinesY.length >= 2
-    ? (ruledLinesY[ruledLinesY.length - 1] - ruledLinesY[0]) / (ruledLinesY.length - 1)
-    : 84;
-
-  const avgSafeHeight = avgSpacing - safeInset * 2;
-
-  return {
-    lineYPositions: [...ruledLinesY],
-    lineSpacing: avgSpacing,
-    marginLineX,
-    textStartX,
-    textEndX,
-    rowCount,
-    safeInset,
-    safeTop,
-    safeBottom,
-    safeHeightForRow,
-    rowBaseline,
-    safeHeight: avgSafeHeight,
-  };
-}
-
-/**
- * Build a uniform lane-based grid (for ruled and blank paper).
- */
-function buildLaneGrid(
-  laneStartY: number,
-  laneHeight: number,
-  safeInset: number,
-  marginLineX: number,
-  textStartX: number,
-  textEndX: number,
-  usableBottomY: number,
-  baselineOffset: number
-): NotebookGrid {
-  const rowCount = Math.floor((usableBottomY - laneStartY) / laneHeight);
-  const safeHeight = laneHeight - safeInset * 2;
 
   const lineYPositions: number[] = [];
-  for (let i = 0; i <= rowCount; i++) {
-    lineYPositions.push(laneStartY + i * laneHeight);
+  for (let y = firstLineY; y < PAGE_HEIGHT - 20; y += lineSpacing) {
+    lineYPositions.push(y);
   }
 
+  const rowCount = Math.max(lineYPositions.length - 1, 0);
+  const safeHeight = lineSpacing - SAFE_ZONE_INSET * 2;
+  // In ruled/template mode, ignore baselineOffsetPx — alignment is strict safeTop+ascent
+  const isRuled = settings.paperStyle === 'ruled' || settings.paperStyle === 'template';
+  const baselineOffset = isRuled ? 0 : (settings.baselineOffsetPx ?? 2);
+
   const safeTop = (rowIndex: number): number => {
-    return laneStartY + rowIndex * laneHeight + safeInset;
+    const topLine = lineYPositions[rowIndex] ?? firstLineY + rowIndex * lineSpacing;
+    return topLine + SAFE_ZONE_INSET;
   };
 
   const safeBottom = (rowIndex: number): number => {
-    return laneStartY + rowIndex * laneHeight + laneHeight - safeInset;
+    const bottomLine = lineYPositions[rowIndex + 1] ?? (lineYPositions[rowIndex] ?? firstLineY + rowIndex * lineSpacing) + lineSpacing;
+    return bottomLine - SAFE_ZONE_INSET;
   };
 
-  const safeHeightForRow = (_rowIndex: number): number => safeHeight;
-
+  /**
+   * Baseline Y for row — in ruled modes this is strictly safeTop + ascent (computed by renderer).
+   * This default uses 65% as a rough estimate; the renderer overrides with font metrics.
+   */
   const rowBaseline = (rowIndex: number): number => {
     const st = safeTop(rowIndex);
     const sb = safeBottom(rowIndex);
     return Math.round(st + (sb - st) * 0.65) + baselineOffset;
   };
 
-  return {
-    lineYPositions,
-    lineSpacing: laneHeight,
-    marginLineX,
-    textStartX,
-    textEndX,
-    rowCount,
-    safeInset,
-    safeTop,
-    safeBottom,
-    safeHeightForRow,
-    rowBaseline,
-    safeHeight,
-  };
-}
-
-export function buildNotebookGrid(settings: RenderSettings): NotebookGrid {
-  if (settings.paperStyle === 'template') {
-    // Use EXPLICIT ruled line map — NO laneHeight math
-    return buildExplicitLineGrid(
-      TEMPLATE_RULED_LINES_Y,
-      TEMPLATE_SAFE_INSET,
-      TEMPLATE_LEFT_MARGIN_X,
-      TEMPLATE_TEXT_START_X,
-      TEMPLATE_TEXT_END_X,
-      TEMPLATE_USABLE_BOTTOM,
-    );
-  }
-
-  // Ruled/blank: ignore baselineOffsetPx for ruled
-  const isRuled = settings.paperStyle === 'ruled';
-  const baselineOffset = isRuled ? 0 : (settings.baselineOffsetPx ?? 2);
-
-  if (isRuled) {
-    return buildLaneGrid(
-      RULED_LANE_START_Y,
-      RULED_LANE_HEIGHT,
-      RULED_SAFE_INSET,
-      RULED_MARGIN_LINE_X,
-      RULED_TEXT_START_X,
-      RULED_TEXT_END_X,
-      RULED_USABLE_BOTTOM,
-      baselineOffset
-    );
-  }
-
-  // Blank paper — virtual grid
-  return buildLaneGrid(
-    RULED_LANE_START_Y,
-    RULED_LANE_HEIGHT,
-    RULED_SAFE_INSET,
-    RULED_MARGIN_LINE_X,
-    RULED_TEXT_START_X,
-    RULED_TEXT_END_X,
-    RULED_USABLE_BOTTOM,
-    settings.baselineOffsetPx ?? 2
-  );
+  return { lineYPositions, lineSpacing, marginLineX, textStartX, textEndX, rowCount, rowBaseline, safeTop, safeBottom, safeHeight };
 }
